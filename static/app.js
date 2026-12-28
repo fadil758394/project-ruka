@@ -1067,6 +1067,16 @@
     }
   }
 
+  function syncLyricsToVocalGuide() {
+    if (typeof vocalGuide !== "undefined" && vocalGuide && typeof vocalGuide.setLyricsData === "function") {
+      vocalGuide.setLyricsData(
+        currentLyrics,
+        showRomaji ? currentRomajiLines : [],
+        lyricsOffsetSec
+      );
+    }
+  }
+
   function setLyricsOffset(sec) {
     lyricsOffsetSec = Math.round(Number(sec || 0) * 10) / 10;
     if ($("lrcOffsetLabel")) {
@@ -1078,6 +1088,7 @@
       try { localStorage.setItem(`ruka_lrc_offset_${cleanId}`, String(lyricsOffsetSec)); } catch (_) {}
     }
     if (currentLyrics.length) renderLyricsForTime(getCurrentPlaybackTime());
+    syncLyricsToVocalGuide();
   }
 
   function renderKaraokeQueue() {
@@ -1195,6 +1206,7 @@
       }
     } catch (_) {}
     renderLyricsForTime(getCurrentPlaybackTime());
+    syncLyricsToVocalGuide();
   }
 
   function setLyrics(entries, label = "", rawText = "") {
@@ -1216,6 +1228,7 @@
       renderLyricsForTime(getCurrentPlaybackTime());
       if (showRomaji) fetchRomajiForCurrentLyrics();
     }
+    syncLyricsToVocalGuide();
   }
 
   async function saveJobLyricsToServer(jobId, rawLrc) {
@@ -1302,6 +1315,7 @@
         await fetchRomajiForCurrentLyrics();
       } else {
         renderLyricsForTime(getCurrentPlaybackTime());
+        syncLyricsToVocalGuide();
       }
     });
   }
