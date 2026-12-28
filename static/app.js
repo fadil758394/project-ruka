@@ -84,6 +84,7 @@
   let mixerLoadToken = 0;
   let currentJob = null;
   let allJobs = [];
+  let cloudTracks = [];
   let playlists = [];
   let activeFolderFilter = "__all__"; // "__all__", "__unsorted__", or playlist id
   let playbackQueue = []; // array of completed job objects in current folder queue
@@ -449,7 +450,11 @@
               </select>
               ${
                 j.status === "completed"
-                  ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(apiUrl(`/api/jobs/${j.id}/stems/instrumental?format=wav&download=true`))}" download="${escapeHtml(j.title)}_instrumental.wav" title="Download Instrumental WAV">↓ WAV</a>
+                  ? `${
+                      healthState.deployment?.can_edit_api_key !== false
+                        ? `<button class="btn btn-ghost btn-sm" data-publish-job="${escapeHtml(j.id)}" title="Upload MP3 stems & lirik ke Cloudflare R2 + Firestore">☁ Publish</button>`
+                        : ""
+                    }<a class="btn btn-secondary btn-sm" href="${escapeHtml(apiUrl(`/api/jobs/${j.id}/stems/instrumental?format=wav&download=true`))}" download="${escapeHtml(j.title)}_instrumental.wav" title="Download Instrumental WAV">↓ WAV</a>
                      <button class="btn btn-primary btn-sm" data-open-job="${escapeHtml(j.id)}">Play</button>`
                   : ""
               }
@@ -498,6 +503,40 @@
         await fetch(apiUrl(`/api/jobs/${id}`), { method: "DELETE" });
         await loadJobs();
         toast("Track deleted");
+      });
+    });
+
+    container.querySelectorAll("[data-publish-job]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.publishJob;
+        const job = allJobs.find((x) => x.id === id);
+        if (!job) return;
+        const folderObj = playlists.find((p) => p.id === job.folder_id);
+        let savedLrc = "";
+        try { savedLrc = localStorage.getItem(`ruka_lrc_${id}`) || ""; } catch (_) {}
+
+        btn.disabled = true;
+        btn.textContent = "Uploading…";
+        toast(`Encoding MP3 & publishing "${job.title}" ke R2 + Firestore…`);
+        try {
+          const r = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(id)}/publish`), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              lrc: savedLrc,
+              folder_name: folderObj ? folderObj.name : "",
+            }),
+          });
+          const data = await r.json();
+          if (!r.ok) throw new Error(data.detail || "Publish gagal");
+          toast(`Published "${job.title}" ke Cloud Library!`, "success");
+          await loadCloudTracks();
+        } catch (err) {
+          toast(err.message || "Publish gagal", "error");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "☁ Publish";
+        }
       });
     });
   }
@@ -1827,10 +1866,198 @@
   }
   syncBackendUI();
 
+  // ---------- Cloud Karaoke Library (Firestore + Cloudflare R2) ----------
+  function getCloudPin() {
+    try { return localStorage.getItem("ruka_cloud_pin") || ""; } catch (_) { return ""; }
+  }
+
+  async function openCloudTrackInMixer(track) {
+    const token = ++mixerLoadToken;
+    stopMixer();
+    clearMixerGains();
+
+    const syntheticJob = {
+      id: `cloud_${track.id}`,
+      title: track.title || "Cloud Track",
+      engine: track.engine || "demucs",
+      model_name: track.model_name || "Cloud",
+      stems: {
+        instrumental: "instrumental.mp3",
+        ...(track.vocals_url ? { vocals: "vocals.mp3" } : {}),
+      },
+      isCloud: true,
+    };
+    currentJob = syntheticJob;
+    ensureMixerCtx();
+
+    $("mixerTitle").textContent = `☁ ${syntheticJob.title}`;
+    $("mixerSubtitle").textContent = "Cloud Library (R2) · Loading MP3 stems…";
+    $("mixerEmpty").classList.add("hidden");
+    $("mixerActive").classList.remove("hidden");
+
+    mixer.buffers = {};
+    mixer.volumes = {};
+    mixer.muted = {};
+    mixer.solo = {};
+
+    const stemUrls = [["instrumental", track.instrumental_url]];
+    if (track.vocals_url) stemUrls.push(["vocals", track.vocals_url]);
+
+    const loadedBuffers = {};
+    await Promise.all(
+      stemUrls.map(async ([name, url]) => {
+        if (!url) return;
+        const res = await fetch(url, { mode: "cors" });
+        if (!res.ok) return;
+        const arr = await res.arrayBuffer();
+        const decoded = await mixer.ctx.decodeAudioData(arr);
+        loadedBuffers[name] = decoded;
+      })
+    );
+
+    if (token !== mixerLoadToken) return;
+    if (!Object.keys(loadedBuffers).length) {
+      toast("Gagal memuat audio dari Cloudflare R2 (cek CORS bucket R2).", "error");
+      return;
+    }
+
+    Object.entries(loadedBuffers).forEach(([name, decoded]) => {
+      mixer.buffers[name] = decoded;
+      const g = mixer.ctx.createGain();
+      g.connect(mixer.ctx.destination);
+      mixer.gains[name] = g;
+      mixer.volumes[name] = 1.0;
+    });
+
+    mixer.duration = Math.max(0, ...Object.values(mixer.buffers).map((b) => b.duration || 0));
+    $("mixerSubtitle").textContent = `☁ Cloud Karaoke · ${fmtTime(mixer.duration)}${track.folder_name ? ` · 📁 ${track.folder_name}` : ""}`;
+
+    setQuickPreset("instrumental");
+    drawMixerWaveform(0);
+    $("mixerTime").textContent = `0:00 / ${fmtTime(mixer.duration)}`;
+
+    if (vocalGuide) {
+      vocalGuide.setPlaybackRate(getEffectivePlaybackRate());
+      const guideBuf = mixer.buffers.vocals || mixer.buffers.instrumental;
+      vocalGuide.loadFromBuffer(guideBuf);
+    }
+
+    if (track.lrc) {
+      const parsed = parseLrc(track.lrc);
+      setLyrics(parsed, "Cloud", track.lrc);
+    } else {
+      setLyrics([]);
+    }
+
+    const safeTitle = syntheticJob.title || "track";
+    $("btnDownloadInstWav").href = track.instrumental_url;
+    $("btnDownloadInstWav").setAttribute("download", `${safeTitle}_instrumental.mp3`);
+    $("btnDownloadInstMp3").href = track.instrumental_url;
+    $("btnDownloadInstMp3").setAttribute("download", `${safeTitle}_instrumental.mp3`);
+    const vocBtn = $("btnDownloadVocalsWav");
+    vocBtn.classList.toggle("hidden", !track.vocals_url);
+    if (track.vocals_url) {
+      vocBtn.href = track.vocals_url;
+      vocBtn.setAttribute("download", `${safeTitle}_vocals.mp3`);
+    }
+
+    startMixerPlayback(0);
+  }
+
+  function renderCloudTracks() {
+    const container = $("cloudTracksList");
+    if (!container) return;
+    if (!cloudTracks.length) {
+      container.innerHTML = `<p class="muted small">Belum ada lagu di Cloud Library. Proses lagu di laptop lalu klik <strong>☁ Publish</strong>.</p>`;
+      return;
+    }
+    const canDelete = healthState.deployment?.can_edit_api_key !== false;
+    container.innerHTML = cloudTracks
+      .map(
+        (t, idx) => `
+          <div class="job-item">
+            <div class="job-info">
+              <div class="job-title">☁ ${escapeHtml(t.title || "Untitled")}</div>
+              <div class="job-meta">
+                <span class="pill pill-ok" style="padding:2px 7px;margin-right:6px;">Cloud MP3</span>
+                ${t.folder_name ? `📁 ${escapeHtml(t.folder_name)} · ` : ""}${t.duration_sec ? fmtTime(t.duration_sec) : "—"}${t.lrc ? " · 📄 LRC" : ""}
+              </div>
+            </div>
+            <div class="job-actions">
+              <a class="btn btn-secondary btn-sm" href="${escapeHtml(t.instrumental_url || "#")}" target="_blank" rel="noopener" download>↓ MP3</a>
+              <button class="btn btn-primary btn-sm" data-play-cloud="${idx}">Play</button>
+              ${canDelete ? `<button class="btn btn-ghost btn-sm" data-del-cloud="${escapeHtml(t.id)}">Unpublish</button>` : ""}
+            </div>
+          </div>
+        `
+      )
+      .join("");
+
+    container.querySelectorAll("[data-play-cloud]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const track = cloudTracks[Number(btn.dataset.playCloud)];
+        if (track) openCloudTrackInMixer(track);
+      });
+    });
+
+    container.querySelectorAll("[data-del-cloud]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.delCloud;
+        if (!window.confirm("Hapus lagu ini dari Cloud Library (Firestore + R2)?")) return;
+        const r = await fetch(apiUrl(`/api/cloud/tracks/${encodeURIComponent(id)}`), { method: "DELETE" });
+        if (r.ok) {
+          toast("Removed from Cloud Library");
+          await loadCloudTracks();
+        } else {
+          const err = await r.json().catch(() => ({}));
+          toast(err.detail || "Gagal menghapus dari Cloud", "error");
+        }
+      });
+    });
+  }
+
+  async function loadCloudTracks() {
+    const container = $("cloudTracksList");
+    if (!container) return;
+    try {
+      const headers = {};
+      const pin = getCloudPin();
+      if (pin) headers["X-Ruka-Pin"] = pin;
+      const r = await fetch(apiUrl("/api/cloud/tracks"), { headers });
+      if (r.status === 401) {
+        if ($("btnCloudPin")) $("btnCloudPin").classList.remove("hidden");
+        container.innerHTML = `<p class="muted small">Cloud Library dikunci dengan PIN. Klik <strong>🔒 Enter PIN</strong> di kanan atas.</p>`;
+        return;
+      }
+      if (!r.ok) return;
+      const data = await r.json();
+      if ($("btnCloudPin")) $("btnCloudPin").classList.add("hidden");
+      if (data.status && !data.status.configured) {
+        container.innerHTML = `<p class="muted small">Cloud Library belum aktif. Isi <code>FIREBASE_PROJECT_ID</code> (dan kunci Cloudflare R2 di laptop) pada <code>.env</code> / Vercel Environment Variables.</p>`;
+        return;
+      }
+      cloudTracks = data.tracks || [];
+      renderCloudTracks();
+    } catch (_) {}
+  }
+
+  if ($("btnRefreshCloud")) {
+    $("btnRefreshCloud").addEventListener("click", loadCloudTracks);
+  }
+  if ($("btnCloudPin")) {
+    $("btnCloudPin").addEventListener("click", async () => {
+      const pin = window.prompt("Masukkan PIN Cloud Library:");
+      if (!pin) return;
+      try { localStorage.setItem("ruka_cloud_pin", pin.trim()); } catch (_) {}
+      await loadCloudTracks();
+    });
+  }
+
   // ---------- Boot ----------
   syncLiveSliderLabels();
   loadHealth();
   loadPlaylists();
   loadJobs();
   loadBookmarks();
+  loadCloudTracks();
 })();

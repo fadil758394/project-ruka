@@ -106,3 +106,30 @@ def test_whisper_endpoint_blocked_on_vercel(monkeypatch):
     monkeypatch.setattr(main_mod, "IS_VERCEL", True)
     res = client.post("/api/jobs/fakejob/lyrics/whisper", json={"language": "ja"})
     assert res.status_code == 501
+
+
+def test_firestore_doc_roundtrip():
+    from app.cloud_service import _from_fs_doc, _to_fs_fields
+
+    fields = _to_fs_fields({"title": "Yoru ni Kakeru", "duration_sec": 261.5, "lrc": "[00:01.00] Hi"})
+    parsed = _from_fs_doc({"name": "projects/demo/databases/(default)/documents/ruka_tracks/abc123", "fields": fields})
+    assert parsed["id"] == "abc123"
+    assert parsed["title"] == "Yoru ni Kakeru"
+    assert parsed["duration_sec"] == 261.5
+    assert parsed["lrc"] == "[00:01.00] Hi"
+
+
+def test_cloud_pin_and_vercel_publish_guard(monkeypatch):
+    monkeypatch.setattr(main_mod, "IS_VERCEL", True)
+    monkeypatch.setattr(main_mod, "get_cloud_access_pin", lambda: "1234")
+    monkeypatch.setattr(main_mod, "list_cloud_tracks", lambda: [{"id": "t1", "title": "Song"}])
+
+    res_no_pin = client.get("/api/cloud/tracks")
+    assert res_no_pin.status_code == 401
+
+    res_ok = client.get("/api/cloud/tracks", headers={"X-Ruka-Pin": "1234"})
+    assert res_ok.status_code == 200
+    assert res_ok.json()["tracks"][0]["title"] == "Song"
+
+    res_pub = client.post("/api/jobs/anyjob/publish", json={})
+    assert res_pub.status_code == 403

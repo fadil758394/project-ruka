@@ -10,6 +10,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .cloud_service import (
+    delete_cloud_track,
+    get_cloud_access_pin,
+    get_cloud_status,
+    list_cloud_tracks,
+    publish_job_to_cloud,
+)
 from .config import ALLOWED_EXTENSIONS, IS_VERCEL, JOBS_DIR, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, STATIC_DIR
 from .lyrics_service import (
     detect_whisper_available,
@@ -78,6 +85,11 @@ class WhisperLyricsBody(BaseModel):
     model_size: str = "small"
 
 
+class PublishCloudBody(BaseModel):
+    lrc: str = ""
+    folder_name: str = ""
+
+
 _LOCAL_CLIENT_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
 
 
@@ -94,6 +106,7 @@ def health(request: Request) -> dict[str, Any]:
         "status": "ok",
         "ai": {**detect_ai_capabilities(), "whisper_available": detect_whisper_available()},
         "youtube": get_youtube_status(),
+        "cloud": get_cloud_status(),
         "deployment": {
             "is_vercel": IS_VERCEL,
             "studio_upload_enabled": not IS_VERCEL,
@@ -446,6 +459,76 @@ def api_generate_whisper_lyrics(job_id: str, body: WhisperLyricsBody) -> dict[st
         (job_dir / "lyrics.lrc").write_text(result["lrc"], encoding="utf-8")
 
     return result
+
+
+# ---------- Cloud Karaoke Library API (Firestore + Cloudflare R2) ----------
+
+
+def _check_cloud_pin(request: Request) -> None:
+    expected = get_cloud_access_pin()
+    if not expected:
+        return
+    if _is_local_request(request):
+        return
+    provided = (request.headers.get("x-ruka-pin") or "").strip()
+    if provided != expected:
+        raise HTTPException(status_code=401, detail="Cloud Library PIN required.")
+
+
+@app.get("/api/cloud/tracks")
+def api_list_cloud_tracks(request: Request) -> dict[str, Any]:
+    _check_cloud_pin(request)
+    try:
+        return {"tracks": list_cloud_tracks(), "status": get_cloud_status()}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to load Cloud Library: {exc}") from exc
+
+
+@app.post("/api/jobs/{job_id}/publish")
+def api_publish_job(job_id: str, body: PublishCloudBody, request: Request) -> dict[str, Any]:
+    if not _is_local_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Publishing to Cloud Library is restricted to localhost.",
+        )
+
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.get("status") != "completed":
+        raise HTTPException(status_code=400, detail="Only completed jobs can be published.")
+
+    jobs_root = JOBS_DIR.resolve()
+    job_dir = (JOBS_DIR / job_id).resolve()
+    if not job_dir.is_relative_to(jobs_root) or not job_dir.exists():
+        raise HTTPException(status_code=404, detail="Job directory missing on disk.")
+
+    try:
+        track = publish_job_to_cloud(
+            job=job,
+            job_dir=job_dir,
+            lrc_text=body.lrc,
+            folder_name=body.folder_name,
+        )
+        return {"published": True, "track": track}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Cloud publish failed: {exc}") from exc
+
+
+@app.delete("/api/cloud/tracks/{track_id}")
+def api_delete_cloud_track(track_id: str, request: Request) -> dict[str, Any]:
+    if not _is_local_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Deleting from Cloud Library is restricted to localhost.",
+        )
+    try:
+        delete_cloud_track(track_id)
+        return {"deleted": True, "id": track_id}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Cloud delete failed: {exc}") from exc
 
 
 # ---------- Static Frontend ----------

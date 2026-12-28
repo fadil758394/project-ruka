@@ -1,0 +1,300 @@
+from __future__ import annotations
+
+import importlib.util
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from .config import BASE_DIR
+from .separator import encode_mp3
+
+FIRESTORE_COLLECTION = "ruka_tracks"
+
+
+def _read_dotenv() -> dict[str, str]:
+    env_path = BASE_DIR / ".env"
+    values: dict[str, str] = {}
+    if not env_path.exists():
+        return values
+    for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        values[k.strip()] = v.strip().strip('"').strip("'")
+    return values
+
+
+def _get_env(name: str, default: str = "") -> str:
+    val = os.environ.get(name, "").strip()
+    if val:
+        return val
+    return _read_dotenv().get(name, default).strip()
+
+
+def get_cloud_access_pin() -> str:
+    return _get_env("CLOUD_ACCESS_PIN", "")
+
+
+def get_cloud_status() -> dict[str, Any]:
+    project_id = _get_env("FIREBASE_PROJECT_ID")
+    r2_ready = all(
+        bool(_get_env(k))
+        for k in (
+            "R2_ACCOUNT_ID",
+            "R2_ACCESS_KEY_ID",
+            "R2_SECRET_ACCESS_KEY",
+            "R2_BUCKET_NAME",
+            "R2_PUBLIC_URL",
+        )
+    )
+    has_boto3 = importlib.util.find_spec("boto3") is not None
+    return {
+        "configured": bool(project_id),
+        "publish_configured": bool(project_id and r2_ready and has_boto3),
+        "r2_configured": r2_ready,
+        "has_boto3": has_boto3,
+        "pin_required": bool(get_cloud_access_pin()),
+    }
+
+
+def _firestore_base_url(project_id: str) -> str:
+    return (
+        f"https://firestore.googleapis.com/v1/projects/{project_id}"
+        f"/databases/(default)/documents/{FIRESTORE_COLLECTION}"
+    )
+
+
+def _firestore_auth_headers_and_params() -> tuple[dict[str, str], dict[str, str]]:
+    """Use local Service Account Bearer token when configured; fall back to FIREBASE_API_KEY."""
+    headers: dict[str, str] = {}
+    params: dict[str, str] = {}
+
+    sa_path_raw = _get_env("FIREBASE_SERVICE_ACCOUNT_JSON")
+    if sa_path_raw:
+        sa_path = Path(sa_path_raw)
+        if not sa_path.is_absolute():
+            sa_path = (BASE_DIR / sa_path).resolve()
+        if sa_path.exists():
+            try:
+                from google.auth.transport.requests import Request as GoogleAuthRequest  # type: ignore
+                from google.oauth2 import service_account  # type: ignore
+
+                creds = service_account.Credentials.from_service_account_file(
+                    str(sa_path),
+                    scopes=["https://www.googleapis.com/auth/datastore"],
+                )
+                creds.refresh(GoogleAuthRequest())
+                if creds.token:
+                    headers["Authorization"] = f"Bearer {creds.token}"
+                    return headers, params
+            except Exception:
+                pass
+
+    api_key = _get_env("FIREBASE_API_KEY")
+    if api_key:
+        params["key"] = api_key
+    return headers, params
+
+
+def _to_fs_fields(data: dict[str, Any]) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    for k, v in data.items():
+        if v is None:
+            fields[k] = {"nullValue": None}
+        elif isinstance(v, bool):
+            fields[k] = {"booleanValue": v}
+        elif isinstance(v, int):
+            fields[k] = {"integerValue": str(v)}
+        elif isinstance(v, float):
+            fields[k] = {"doubleValue": v}
+        else:
+            fields[k] = {"stringValue": str(v)}
+    return fields
+
+
+def _from_fs_doc(doc: dict[str, Any]) -> dict[str, Any]:
+    name = doc.get("name", "")
+    doc_id = name.rsplit("/", 1)[-1] if "/" in name else ""
+    raw_fields = doc.get("fields") or {}
+    out: dict[str, Any] = {"id": doc_id}
+    for k, typed in raw_fields.items():
+        if not isinstance(typed, dict):
+            continue
+        if "stringValue" in typed:
+            out[k] = typed["stringValue"]
+        elif "doubleValue" in typed:
+            out[k] = float(typed["doubleValue"])
+        elif "integerValue" in typed:
+            out[k] = int(typed["integerValue"])
+        elif "booleanValue" in typed:
+            out[k] = bool(typed["booleanValue"])
+        elif "nullValue" in typed:
+            out[k] = None
+    return out
+
+
+def list_cloud_tracks() -> list[dict[str, Any]]:
+    """Fetch published karaoke tracks from Firebase Firestore (works on Vercel & localhost)."""
+    project_id = _get_env("FIREBASE_PROJECT_ID")
+    if not project_id:
+        return []
+
+    headers, params = _firestore_auth_headers_and_params()
+    params["pageSize"] = "200"
+    url = _firestore_base_url(project_id)
+
+    with httpx.Client(timeout=15.0) as client:
+        resp = client.get(url, headers=headers, params=params)
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+        payload = resp.json()
+
+    docs = payload.get("documents") or []
+    tracks = [_from_fs_doc(d) for d in docs if isinstance(d, dict)]
+    tracks.sort(key=lambda t: str(t.get("published_at") or ""), reverse=True)
+    return tracks
+
+
+def _get_r2_client():
+    import boto3  # type: ignore
+
+    account_id = _get_env("R2_ACCOUNT_ID")
+    access_key = _get_env("R2_ACCESS_KEY_ID")
+    secret_key = _get_env("R2_SECRET_ACCESS_KEY")
+    if not (account_id and access_key and secret_key):
+        raise RuntimeError(
+            "Cloudflare R2 belum dikonfigurasi di .env (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY)."
+        )
+    return boto3.client(
+        "s3",
+        endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com",
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+        region_name="auto",
+    )
+
+
+def publish_job_to_cloud(
+    job: dict[str, Any],
+    job_dir: Path,
+    lrc_text: str = "",
+    folder_name: str = "",
+) -> dict[str, Any]:
+    """Encode stems to MP3, upload to Cloudflare R2, and publish track metadata to Firestore."""
+    project_id = _get_env("FIREBASE_PROJECT_ID")
+    bucket = _get_env("R2_BUCKET_NAME")
+    public_url = _get_env("R2_PUBLIC_URL").rstrip("/")
+    if not (project_id and bucket and public_url):
+        raise RuntimeError(
+            "Lengkapi FIREBASE_PROJECT_ID, R2_BUCKET_NAME, dan R2_PUBLIC_URL di .env sebelum publish."
+        )
+
+    if importlib.util.find_spec("boto3") is None:
+        raise RuntimeError(
+            "boto3 belum terpasang di .venv. Jalankan: .venv\\Scripts\\python.exe -m pip install boto3 google-auth"
+        )
+
+    job_id = str(job["id"])
+    stems = job.get("stems") or {}
+    inst_wav = job_dir / stems["instrumental"] if stems.get("instrumental") else None
+    if not inst_wav or not inst_wav.exists():
+        raise RuntimeError("Instrumental stem file not found on disk.")
+
+    # Encode to compact MP3 (192k) for fast streaming on web & mobile
+    inst_mp3 = job_dir / "instrumental.mp3"
+    if not inst_mp3.exists():
+        if not encode_mp3(inst_wav, inst_mp3, bitrate="192k"):
+            raise RuntimeError("Gagal encode instrumental.mp3 (pastikan ffmpeg/imageio-ffmpeg tersedia).")
+
+    voc_mp3: Path | None = None
+    if stems.get("vocals"):
+        voc_wav = job_dir / stems["vocals"]
+        if voc_wav.exists():
+            cand = job_dir / "vocals.mp3"
+            if not cand.exists():
+                encode_mp3(voc_wav, cand, bitrate="192k")
+            if cand.exists():
+                voc_mp3 = cand
+
+    # Read disk lyrics.lrc if not explicitly supplied
+    clean_lrc = (lrc_text or "").strip()
+    if not clean_lrc:
+        disk_lrc = job_dir / "lyrics.lrc"
+        if disk_lrc.exists():
+            clean_lrc = disk_lrc.read_text(encoding="utf-8", errors="ignore").strip()
+
+    s3 = _get_r2_client()
+    inst_key = f"tracks/{job_id}/instrumental.mp3"
+    s3.upload_file(
+        str(inst_mp3),
+        bucket,
+        inst_key,
+        ExtraArgs={"ContentType": "audio/mpeg", "CacheControl": "public, max-age=31536000"},
+    )
+    inst_url = f"{public_url}/{inst_key}"
+
+    voc_url = ""
+    if voc_mp3 and voc_mp3.exists():
+        voc_key = f"tracks/{job_id}/vocals.mp3"
+        s3.upload_file(
+            str(voc_mp3),
+            bucket,
+            voc_key,
+            ExtraArgs={"ContentType": "audio/mpeg", "CacheControl": "public, max-age=31536000"},
+        )
+        voc_url = f"{public_url}/{voc_key}"
+
+    track_doc = {
+        "title": str(job.get("title") or "Untitled"),
+        "engine": str(job.get("engine") or "demucs"),
+        "model_name": str(job.get("model_name") or ""),
+        "folder_name": str(folder_name or ""),
+        "duration_sec": float(job.get("duration_sec") or 0.0),
+        "instrumental_url": inst_url,
+        "vocals_url": voc_url,
+        "lrc": clean_lrc,
+        "published_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    headers, params = _firestore_auth_headers_and_params()
+    doc_url = f"{_firestore_base_url(project_id)}/{job_id}"
+    with httpx.Client(timeout=15.0) as client:
+        resp = client.patch(
+            doc_url,
+            headers=headers,
+            params=params,
+            json={"fields": _to_fs_fields(track_doc)},
+        )
+        resp.raise_for_status()
+
+    return {"id": job_id, **track_doc}
+
+
+def delete_cloud_track(track_id: str) -> bool:
+    """Remove track metadata from Firestore and delete its MP3 stems from Cloudflare R2."""
+    project_id = _get_env("FIREBASE_PROJECT_ID")
+    if not project_id:
+        raise RuntimeError("FIREBASE_PROJECT_ID belum dikonfigurasi.")
+
+    headers, params = _firestore_auth_headers_and_params()
+    doc_url = f"{_firestore_base_url(project_id)}/{track_id}"
+    with httpx.Client(timeout=15.0) as client:
+        resp = client.delete(doc_url, headers=headers, params=params)
+        if resp.status_code not in (200, 204, 404):
+            resp.raise_for_status()
+
+    bucket = _get_env("R2_BUCKET_NAME")
+    if bucket and importlib.util.find_spec("boto3") is not None:
+        try:
+            s3 = _get_r2_client()
+            for stem in ("instrumental.mp3", "vocals.mp3"):
+                s3.delete_object(Bucket=bucket, Key=f"tracks/{track_id}/{stem}")
+        except Exception:
+            pass
+
+    return True
