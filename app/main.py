@@ -86,6 +86,10 @@ class WhisperLyricsBody(BaseModel):
     model_size: str = "small"
 
 
+class SaveLyricsBody(BaseModel):
+    lrc: str = ""
+
+
 class PublishCloudBody(BaseModel):
     lrc: str = ""
     folder_name: str = ""
@@ -443,6 +447,26 @@ def api_get_job_lyrics(job_id: str) -> dict[str, Any]:
     if not lrc_path.is_relative_to(jobs_root) or not lrc_path.exists():
         return {"lrc": None}
     return {"lrc": lrc_path.read_text(encoding="utf-8", errors="ignore"), "source": "saved"}
+
+
+@app.put("/api/jobs/{job_id}/lyrics")
+def api_save_job_lyrics(job_id: str, body: SaveLyricsBody) -> dict[str, Any]:
+    if IS_VERCEL:
+        raise HTTPException(status_code=501, detail="Saving local lyrics requires the local backend.")
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    jobs_root = JOBS_DIR.resolve()
+    job_dir = (JOBS_DIR / job_id).resolve()
+    if not job_dir.is_relative_to(jobs_root) or not job_dir.exists():
+        raise HTTPException(status_code=404, detail="Job directory missing on disk.")
+    lrc_path = job_dir / "lyrics.lrc"
+    clean = (body.lrc or "").strip()
+    if clean:
+        lrc_path.write_text(clean, encoding="utf-8")
+    elif lrc_path.exists():
+        lrc_path.unlink()
+    return {"saved": True, "has_lrc": bool(clean)}
 
 
 @app.post("/api/jobs/{job_id}/lyrics/whisper")

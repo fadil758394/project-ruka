@@ -174,3 +174,62 @@ def test_remote_publish_allows_pin_and_rejects_wrong_pin(monkeypatch):
     )
     # Passes auth guard and reaches job lookup (404)
     assert res_with_pin.status_code == 404
+
+
+def test_publish_uploads_original_and_persists_lyrics(tmp_path: Path, monkeypatch):
+    import app.cloud_service as cloud_mod
+
+    job_dir = tmp_path / "job1"
+    job_dir.mkdir()
+    (job_dir / "instrumental.wav").write_bytes(b"RIFF0000WAVE")
+    (job_dir / "vocals.wav").write_bytes(b"RIFF0000WAVE")
+    (job_dir / "original.wav").write_bytes(b"RIFF0000WAVE")
+    (job_dir / "lyrics.lrc").write_text("[00:05.00] Yoru ni kakeru", encoding="utf-8")
+
+    def _fake_encode(src: Path, dst: Path, bitrate: str = "160k") -> bool:
+        dst.write_bytes(b"ID3FAKE")
+        return True
+
+    uploaded = []
+
+    def _fake_upload(local_file: Path, object_key: str) -> str:
+        uploaded.append(object_key)
+        return f"https://cdn.example/{object_key}"
+
+    class _FakeResp:
+        def raise_for_status(self):
+            return None
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def patch(self, url, **kw):
+            return _FakeResp()
+
+    monkeypatch.setattr(cloud_mod, "_get_env", lambda k, d="": "demo-proj" if k == "FIREBASE_PROJECT_ID" else d)
+    monkeypatch.setattr(cloud_mod, "encode_mp3", _fake_encode)
+    monkeypatch.setattr(cloud_mod, "_upload_stem", _fake_upload)
+    monkeypatch.setattr(cloud_mod, "_firestore_auth_headers_and_params", lambda require_service_account=False: ({}, {}))
+    monkeypatch.setattr(cloud_mod.httpx, "Client", _FakeClient)
+
+    result = cloud_mod.publish_job_to_cloud(
+        job={
+            "id": "job1",
+            "title": "Yoru ni Kakeru",
+            "stems": {"instrumental": "instrumental.wav", "vocals": "vocals.wav", "original": "original.wav"},
+            "duration_sec": 261.0,
+        },
+        job_dir=job_dir,
+        lrc_text="",
+    )
+    assert uploaded == [
+        "tracks/job1/instrumental.mp3",
+        "tracks/job1/vocals.mp3",
+        "tracks/job1/original.mp3",
+    ]
+    assert result["original_url"] == "https://cdn.example/tracks/job1/original.mp3"
+    assert result["lrc"] == "[00:05.00] Yoru ni kakeru"

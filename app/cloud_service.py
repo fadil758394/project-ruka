@@ -296,7 +296,7 @@ def publish_job_to_cloud(
 
     inst_mp3 = job_dir / "instrumental.mp3"
     if not inst_mp3.exists():
-        if not encode_mp3(inst_wav, inst_mp3, bitrate="192k"):
+        if not encode_mp3(inst_wav, inst_mp3, bitrate="160k"):
             raise RuntimeError("Gagal encode instrumental.mp3 (pastikan ffmpeg/imageio-ffmpeg tersedia).")
 
     voc_mp3: Path | None = None
@@ -305,20 +305,33 @@ def publish_job_to_cloud(
         if voc_wav.exists():
             cand = job_dir / "vocals.mp3"
             if not cand.exists():
-                encode_mp3(voc_wav, cand, bitrate="192k")
+                encode_mp3(voc_wav, cand, bitrate="128k")
             if cand.exists():
                 voc_mp3 = cand
 
+    orig_mp3: Path | None = None
+    orig_wav = (job_dir / stems["original"]) if stems.get("original") else (job_dir / "original.wav")
+    if orig_wav.exists():
+        cand_orig = job_dir / "original.mp3"
+        if not cand_orig.exists():
+            encode_mp3(orig_wav, cand_orig, bitrate="160k")
+        if cand_orig.exists():
+            orig_mp3 = cand_orig
+
+    disk_lrc = job_dir / "lyrics.lrc"
     clean_lrc = (lrc_text or "").strip()
-    if not clean_lrc:
-        disk_lrc = job_dir / "lyrics.lrc"
-        if disk_lrc.exists():
-            clean_lrc = disk_lrc.read_text(encoding="utf-8", errors="ignore").strip()
+    if clean_lrc:
+        disk_lrc.write_text(clean_lrc, encoding="utf-8")
+    elif disk_lrc.exists():
+        clean_lrc = disk_lrc.read_text(encoding="utf-8", errors="ignore").strip()
 
     inst_url = _upload_stem(inst_mp3, f"tracks/{job_id}/instrumental.mp3")
     voc_url = ""
     if voc_mp3 and voc_mp3.exists():
         voc_url = _upload_stem(voc_mp3, f"tracks/{job_id}/vocals.mp3")
+    orig_url = ""
+    if orig_mp3 and orig_mp3.exists():
+        orig_url = _upload_stem(orig_mp3, f"tracks/{job_id}/original.mp3")
 
     track_doc = {
         "title": str(job.get("title") or "Untitled"),
@@ -328,6 +341,7 @@ def publish_job_to_cloud(
         "duration_sec": float(job.get("duration_sec") or 0.0),
         "instrumental_url": inst_url,
         "vocals_url": voc_url,
+        "original_url": orig_url,
         "lrc": clean_lrc,
         "published_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -359,7 +373,7 @@ def delete_cloud_track(track_id: str) -> bool:
         if resp.status_code not in (200, 204, 404):
             resp.raise_for_status()
 
-    keys = [f"tracks/{track_id}/instrumental.mp3", f"tracks/{track_id}/vocals.mp3"]
+    keys = [f"tracks/{track_id}/instrumental.mp3", f"tracks/{track_id}/vocals.mp3", f"tracks/{track_id}/original.mp3"]
     if _supabase_configured():
         try:
             _delete_from_supabase(keys)

@@ -513,7 +513,12 @@
         if (!job) return;
         const folderObj = playlists.find((p) => p.id === job.folder_id);
         let savedLrc = "";
-        try { savedLrc = localStorage.getItem(`ruka_lrc_${id}`) || ""; } catch (_) {}
+        if (currentJob && currentJob.id === id && currentRawLrc) {
+          savedLrc = currentRawLrc;
+        }
+        if (!savedLrc) {
+          try { savedLrc = localStorage.getItem(`ruka_lrc_${id}`) || ""; } catch (_) {}
+        }
 
         btn.disabled = true;
         btn.textContent = "Uploading…";
@@ -797,7 +802,10 @@
     const jobId = currentJob.id;
     const token = mixerLoadToken;
     try {
-      const res = await fetch(apiUrl(`/api/jobs/${jobId}/stems/${encodeURIComponent(name)}?format=wav`));
+      const cloudUrl = currentJob.isCloud && currentJob.cloudStemUrls ? currentJob.cloudStemUrls[name] : "";
+      const res = cloudUrl
+        ? await fetch(cloudUrl, { mode: "cors" })
+        : await fetch(apiUrl(`/api/jobs/${jobId}/stems/${encodeURIComponent(name)}?format=wav`));
       if (!res.ok) return false;
       const arr = await res.arrayBuffer();
       const decoded = await mixer.ctx.decodeAudioData(arr);
@@ -1025,6 +1033,17 @@
     if (hasLyrics) renderLyricsForTime(getCurrentPlaybackTime());
   }
 
+  async function saveJobLyricsToServer(jobId, rawLrc) {
+    if (!jobId || String(jobId).startsWith("cloud_")) return;
+    try {
+      await fetch(apiUrl(`/api/jobs/${encodeURIComponent(jobId)}/lyrics`), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lrc: rawLrc || "" }),
+      });
+    } catch (_) {}
+  }
+
   async function loadSavedLyricsForJob(jobId) {
     try {
       const raw = localStorage.getItem(`ruka_lrc_${jobId}`);
@@ -1067,6 +1086,7 @@
       }
       if (currentJob) {
         try { localStorage.setItem(`ruka_lrc_${currentJob.id}`, text); } catch (_) {}
+        saveJobLyricsToServer(currentJob.id, text);
       }
       setLyrics(parsed, file.name, text);
       toast(`Loaded ${parsed.length} lyric lines`, "success");
@@ -1123,6 +1143,7 @@
           return;
         }
         try { localStorage.setItem(`ruka_lrc_${currentJob.id}`, rawLrc); } catch (_) {}
+        saveJobLyricsToServer(currentJob.id, rawLrc);
         setLyrics(parsed, `LRCLIB · ${data.best.artistName || data.best.trackName}`, rawLrc);
         toast(`Loaded ${parsed.length} synced lines from LRCLIB!`, "success");
       } catch (err) {
@@ -1897,6 +1918,12 @@
       stems: {
         instrumental: "instrumental.mp3",
         ...(track.vocals_url ? { vocals: "vocals.mp3" } : {}),
+        ...(track.original_url ? { original: "original.mp3" } : {}),
+      },
+      cloudStemUrls: {
+        instrumental: track.instrumental_url || "",
+        vocals: track.vocals_url || "",
+        original: track.original_url || "",
       },
       isCloud: true,
     };
@@ -1904,7 +1931,7 @@
     ensureMixerCtx();
 
     $("mixerTitle").textContent = `☁ ${syntheticJob.title}`;
-    $("mixerSubtitle").textContent = "Cloud Library (R2) · Loading MP3 stems…";
+    $("mixerSubtitle").textContent = "Cloud Library · Loading MP3 stems…";
     $("mixerEmpty").classList.add("hidden");
     $("mixerActive").classList.remove("hidden");
 
