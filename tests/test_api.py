@@ -146,3 +146,11 @@ def test_firestore_write_requires_service_account(monkeypatch):
     with pytest.raises(RuntimeError, match="FIREBASE_SERVICE_ACCOUNT_JSON"):
         _firestore_auth_headers_and_params(require_service_account=True)
 
+
+
+def test_local_host_accepts_ipv4_mapped_ipv6_and_lan():
+    assert main_mod._is_local_host("127.0.0.1") is True
+    assert main_mod._is_local_host("::1") is True
+    assert main_mod._is_local_host("::ffff:127.0.0.1") is True
+    assert main_mod._is_local_host("192.168.1.25") is True
+    assert main_mod._is_local_host("8.8.8.8") is False

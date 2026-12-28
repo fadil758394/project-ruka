@@ -452,7 +452,7 @@
                 j.status === "completed"
                   ? `${
                       healthState.deployment?.can_edit_api_key !== false
-                        ? `<button class="btn btn-ghost btn-sm" data-publish-job="${escapeHtml(j.id)}" title="Upload MP3 stems & lirik ke Cloudflare R2 + Firestore">☁ Publish</button>`
+                        ? `<button class="btn btn-ghost btn-sm" data-publish-job="${escapeHtml(j.id)}" title="Upload MP3 stems & lirik ke Cloud Library">☁ Publish</button>`
                         : ""
                     }<a class="btn btn-secondary btn-sm" href="${escapeHtml(apiUrl(`/api/jobs/${j.id}/stems/instrumental?format=wav&download=true`))}" download="${escapeHtml(j.title)}_instrumental.wav" title="Download Instrumental WAV">↓ WAV</a>
                      <button class="btn btn-primary btn-sm" data-open-job="${escapeHtml(j.id)}">Play</button>`
@@ -517,11 +517,14 @@
 
         btn.disabled = true;
         btn.textContent = "Uploading…";
-        toast(`Encoding MP3 & publishing "${job.title}" ke R2 + Firestore…`);
+        toast(`Encoding MP3 & publishing "${job.title}" ke Cloud Library…`);
         try {
+          const pubHeaders = { "Content-Type": "application/json" };
+          const pin = getCloudPin();
+          if (pin) pubHeaders["X-Ruka-Pin"] = pin;
           const r = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(id)}/publish`), {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: pubHeaders,
             body: JSON.stringify({
               lrc: savedLrc,
               folder_name: folderObj ? folderObj.name : "",
