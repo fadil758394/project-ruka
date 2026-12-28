@@ -79,3 +79,30 @@ def test_youtube_download_rejects_invalid_video_id():
     res = client.get("/api/youtube/download/not-a-video-id")
     assert res.status_code == 400
     assert "Invalid YouTube video ID" in res.json()["detail"]
+
+
+def test_lrc_timestamp_formatting():
+    from app.lyrics_service import format_lrc_timestamp
+
+    assert format_lrc_timestamp(0) == "[00:00.00]"
+    assert format_lrc_timestamp(65.432) == "[01:05.43]"
+
+
+def test_lyrics_search_endpoint_uses_lrclib(monkeypatch):
+    def _fake_search(q: str, duration_sec=None):
+        return {
+            "query": q,
+            "matches": [{"trackName": "Idol", "artistName": "YOASOBI", "syncedLyrics": "[00:01.00] Muteki no egao"}],
+            "best": {"trackName": "Idol", "artistName": "YOASOBI", "syncedLyrics": "[00:01.00] Muteki no egao"},
+        }
+
+    monkeypatch.setattr(main_mod, "search_lrclib", _fake_search)
+    res = client.get("/api/lyrics/search?q=YOASOBI+Idol&duration=213")
+    assert res.status_code == 200
+    assert res.json()["best"]["trackName"] == "Idol"
+
+
+def test_whisper_endpoint_blocked_on_vercel(monkeypatch):
+    monkeypatch.setattr(main_mod, "IS_VERCEL", True)
+    res = client.post("/api/jobs/fakejob/lyrics/whisper", json={"language": "ja"})
+    assert res.status_code == 501

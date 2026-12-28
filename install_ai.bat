@@ -27,6 +27,9 @@ if errorlevel 1 (
   .venv\Scripts\python.exe -m pip install --no-deps demucs julius dora-search einops openunmix pyyaml tqdm retrying treetable
 )
 
+echo Installing faster-whisper (AI auto-lyrics .LRC generator)...
+.venv\Scripts\python.exe -m pip install faster-whisper
+
 echo Verifying AI installation...
 .venv\Scripts\python.exe -c "import torch, demucs; print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available(), 'demucs ok')"
 echo.

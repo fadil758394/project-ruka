@@ -915,6 +915,7 @@
 
   // ---------- Synced LRC Lyrics ----------
   let currentLyrics = []; // [{ time: sec, text: str }]
+  let currentRawLrc = "";
 
   function parseLrc(rawText) {
     const lines = String(rawText || "").split(/\r?\n/);
@@ -957,11 +958,13 @@
     }
   }
 
-  function setLyrics(entries, label = "") {
+  function setLyrics(entries, label = "", rawText = "") {
     currentLyrics = entries || [];
+    currentRawLrc = rawText || "";
     const hasLyrics = currentLyrics.length > 0;
     if ($("lyricsStage")) $("lyricsStage").classList.toggle("hidden", !hasLyrics);
     if ($("btnClearLyrics")) $("btnClearLyrics").classList.toggle("hidden", !hasLyrics);
+    if ($("btnDownloadLrc")) $("btnDownloadLrc").classList.toggle("hidden", !hasLyrics || !currentRawLrc);
     if ($("lyricsMeta")) {
       $("lyricsMeta").textContent = hasLyrics
         ? `${currentLyrics.length} lines${label ? ` · ${label}` : ""}`
@@ -970,18 +973,33 @@
     if (hasLyrics) renderLyricsForTime(getCurrentPlaybackTime());
   }
 
-  function loadSavedLyricsForJob(jobId) {
+  async function loadSavedLyricsForJob(jobId) {
     try {
       const raw = localStorage.getItem(`ruka_lrc_${jobId}`);
-      if (!raw) {
-        setLyrics([]);
-        return;
+      if (raw) {
+        const parsed = parseLrc(raw);
+        if (parsed.length) {
+          setLyrics(parsed, "saved", raw);
+          return;
+        }
       }
-      const parsed = parseLrc(raw);
-      setLyrics(parsed, "saved");
-    } catch (_) {
-      setLyrics([]);
-    }
+    } catch (_) {}
+
+    // Fallback: check if server already has a generated lyrics.lrc for this job
+    try {
+      const r = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(jobId)}/lyrics`));
+      if (r.ok) {
+        const data = await r.json();
+        if (data.lrc && currentJob && currentJob.id === jobId) {
+          const parsed = parseLrc(data.lrc);
+          if (parsed.length) {
+            setLyrics(parsed, "server", data.lrc);
+            return;
+          }
+        }
+      }
+    } catch (_) {}
+    setLyrics([]);
   }
 
   if ($("lrcFileInput")) {
@@ -998,7 +1016,7 @@
       if (currentJob) {
         try { localStorage.setItem(`ruka_lrc_${currentJob.id}`, text); } catch (_) {}
       }
-      setLyrics(parsed, file.name);
+      setLyrics(parsed, file.name, text);
       toast(`Loaded ${parsed.length} lyric lines`, "success");
       e.target.value = "";
     });
@@ -1010,6 +1028,92 @@
         try { localStorage.removeItem(`ruka_lrc_${currentJob.id}`); } catch (_) {}
       }
       setLyrics([]);
+    });
+  }
+
+  if ($("btnDownloadLrc")) {
+    $("btnDownloadLrc").addEventListener("click", () => {
+      if (!currentRawLrc) return;
+      const blob = new Blob([currentRawLrc], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${currentJob?.title || "lyrics"}.lrc`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    });
+  }
+
+  if ($("btnFetchLrclib")) {
+    $("btnFetchLrclib").addEventListener("click", async () => {
+      if (!currentJob) return;
+      const defaultQuery = (currentJob.title || "").replace(/[_-]+/g, " ").trim();
+      const q = window.prompt("Cari lirik .LRC di LRCLIB (judul + artis):", defaultQuery);
+      if (!q || !q.trim()) return;
+
+      const btn = $("btnFetchLrclib");
+      btn.disabled = true;
+      btn.textContent = "Searching…";
+      try {
+        const durParam = mixer.duration ? `&duration=${encodeURIComponent(Math.round(mixer.duration))}` : "";
+        const r = await fetch(apiUrl(`/api/lyrics/search?q=${encodeURIComponent(q.trim())}${durParam}`));
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.detail || "LRCLIB search failed");
+
+        if (!data.best || !data.best.syncedLyrics) {
+          toast("Lirik sinkron (.lrc) tidak ditemukan di LRCLIB. Coba klik ✨ AI Whisper!", "error");
+          return;
+        }
+        const rawLrc = data.best.syncedLyrics;
+        const parsed = parseLrc(rawLrc);
+        if (!parsed.length) {
+          toast("Format LRC dari LRCLIB kosong.", "error");
+          return;
+        }
+        try { localStorage.setItem(`ruka_lrc_${currentJob.id}`, rawLrc); } catch (_) {}
+        setLyrics(parsed, `LRCLIB · ${data.best.artistName || data.best.trackName}`, rawLrc);
+        toast(`Loaded ${parsed.length} synced lines from LRCLIB!`, "success");
+      } catch (err) {
+        toast(err.message || "Gagal mencari di LRCLIB", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔍 Auto LRC";
+      }
+    });
+  }
+
+  if ($("btnGenerateWhisperLrc")) {
+    $("btnGenerateWhisperLrc").addEventListener("click", async () => {
+      if (!currentJob) return;
+      const btn = $("btnGenerateWhisperLrc");
+      const lang = $("whisperLangSelect")?.value || "";
+      btn.disabled = true;
+      btn.textContent = "Transcribing…";
+      toast("Menjalankan Whisper AI pada vocals.wav… (pertama kali akan download model ~460 MB)");
+      try {
+        const r = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(currentJob.id)}/lyrics/whisper`), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ language: lang, model_size: "small" }),
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.detail || "Whisper transcription failed");
+
+        const rawLrc = data.lrc || "";
+        const parsed = parseLrc(rawLrc);
+        if (!parsed.length) {
+          toast("Whisper tidak mendeteksi lirik vokal pada lagu ini.", "error");
+          return;
+        }
+        try { localStorage.setItem(`ruka_lrc_${currentJob.id}`, rawLrc); } catch (_) {}
+        setLyrics(parsed, `Whisper (${data.language || "auto"})`, rawLrc);
+        toast(`Generated ${parsed.length} LRC lines via Whisper (${data.device?.toUpperCase() || "AI"})!`, "success");
+      } catch (err) {
+        toast(err.message || "Whisper gagal dijalankan", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "✨ AI Whisper";
+      }
     });
   }
 

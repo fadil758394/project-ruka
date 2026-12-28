@@ -226,10 +226,19 @@
                   <span class="mono small muted" id="lyricsMeta">No .lrc loaded</span>
                 </div>
                 <div class="lyrics-controls">
+                  <button class="btn btn-secondary btn-sm" id="btnFetchLrclib" type="button" title="Cari lirik sinkron gratis dari LRCLIB">🔍 Auto LRC</button>
+                  <select id="whisperLangSelect" class="btn btn-ghost btn-sm" title="Bahasa untuk Whisper AI" style="padding:4px 6px;">
+                    <option value="">Auto</option>
+                    <option value="ja" selected>JP</option>
+                    <option value="id">ID</option>
+                    <option value="en">EN</option>
+                  </select>
+                  <button class="btn btn-primary btn-sm" id="btnGenerateWhisperLrc" type="button" title="Generate lirik .lrc otomatis dari vocals.wav dengan Whisper AI di GPU lokal">✨ AI Whisper</button>
                   <label class="btn btn-ghost btn-sm file-btn">
                     📄 Load .LRC
                     <input type="file" id="lrcFileInput" accept=".lrc,.txt" hidden />
                   </label>
+                  <button class="btn btn-ghost btn-sm hidden" id="btnDownloadLrc" type="button" title="Download file .lrc">↓ .LRC</button>
                   <button class="btn btn-ghost btn-sm hidden" id="btnClearLyrics" type="button">✕ Clear</button>
                 </div>
               </div>

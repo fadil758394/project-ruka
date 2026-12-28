@@ -11,6 +11,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .config import ALLOWED_EXTENSIONS, IS_VERCEL, JOBS_DIR, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, STATIC_DIR
+from .lyrics_service import (
+    detect_whisper_available,
+    generate_whisper_lrc,
+    search_lrclib,
+)
 from .separator import (
     create_playlist,
     create_upload_path,
@@ -68,6 +73,11 @@ class JobFolderBody(BaseModel):
     folder_id: str | None = None
 
 
+class WhisperLyricsBody(BaseModel):
+    language: str = ""
+    model_size: str = "small"
+
+
 _LOCAL_CLIENT_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
 
 
@@ -82,7 +92,7 @@ def _is_local_request(request: Request) -> bool:
 def health(request: Request) -> dict[str, Any]:
     return {
         "status": "ok",
-        "ai": detect_ai_capabilities(),
+        "ai": {**detect_ai_capabilities(), "whisper_available": detect_whisper_available()},
         "youtube": get_youtube_status(),
         "deployment": {
             "is_vercel": IS_VERCEL,
@@ -370,6 +380,72 @@ def api_add_bookmark(body: BookmarkBody) -> dict[str, Any]:
 @app.delete("/api/youtube/bookmarks/{video_id}")
 def api_remove_bookmark(video_id: str) -> dict[str, Any]:
     return {"bookmarks": remove_bookmark(video_id)}
+
+
+# ---------- Synced Lyrics API (LRCLIB + Local Whisper AI) ----------
+
+
+@app.get("/api/lyrics/search")
+def api_search_lyrics(
+    q: str = Query(..., min_length=1),
+    duration: float | None = Query(None, ge=0),
+) -> dict[str, Any]:
+    try:
+        return search_lrclib(q, duration_sec=duration)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"LRCLIB search failed: {exc}") from exc
+
+
+@app.get("/api/jobs/{job_id}/lyrics")
+def api_get_job_lyrics(job_id: str) -> dict[str, Any]:
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    jobs_root = JOBS_DIR.resolve()
+    lrc_path = (JOBS_DIR / job_id / "lyrics.lrc").resolve()
+    if not lrc_path.is_relative_to(jobs_root) or not lrc_path.exists():
+        return {"lrc": None}
+    return {"lrc": lrc_path.read_text(encoding="utf-8", errors="ignore"), "source": "saved"}
+
+
+@app.post("/api/jobs/{job_id}/lyrics/whisper")
+def api_generate_whisper_lyrics(job_id: str, body: WhisperLyricsBody) -> dict[str, Any]:
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=501,
+            detail="Whisper AI lyrics generation is disabled on Vercel Serverless. Connect to your local GPU backend via Backend URL.",
+        )
+
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    stems = job.get("stems") or {}
+    stem_file = stems.get("vocals") or stems.get("original")
+    if not stem_file:
+        raise HTTPException(status_code=400, detail="No vocal or original stem available for transcription.")
+
+    jobs_root = JOBS_DIR.resolve()
+    job_dir = (JOBS_DIR / job_id).resolve()
+    audio_path = (job_dir / stem_file).resolve()
+    if not audio_path.is_relative_to(jobs_root) or not audio_path.exists():
+        raise HTTPException(status_code=404, detail="Audio stem file missing on disk.")
+
+    try:
+        result = generate_whisper_lrc(
+            audio_path,
+            language=body.language or None,
+            model_size=body.model_size or "small",
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Whisper transcription failed: {exc}") from exc
+
+    if result.get("lrc"):
+        (job_dir / "lyrics.lrc").write_text(result["lrc"], encoding="utf-8")
+
+    return result
 
 
 # ---------- Static Frontend ----------
