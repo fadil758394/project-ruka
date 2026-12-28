@@ -42,4 +42,4 @@ Copy `.env.example` to `.env` and set `YOUTUBE_API_KEY=...`, or paste your key i
 
 ## Deployment Notes (Vercel)
 
-When deployed on Vercel (`IS_VERCEL=True`), **Local AI Studio** file upload/separation is automatically disabled due to Vercel's 4.5 MB payload limit, serverless timeout, and ephemeral `/tmp` storage. **Live Tab Reducer** and **YouTube Music Hub** continue to work in Web-Only mode. For online stem separation, deploy on a persistent server (VPS, Railway, Render, or Cloud Run).
+When deployed on Vercel (`IS_VERCEL=True`), **Local AI Studio** file upload/separation and YouTube MP3 downloads are not run in the serverless function. **Live Tab Reducer** and **YouTube Music Hub** metadata continue to work in Web-Only mode. To enable MP3 downloads from the Vercel frontend, run the app on a local/persistent server and connect it with the **🔌 Backend** button (for example, using `start_tunnel.bat`), or deploy the backend on a VPS, Railway, Render, or Cloud Run.

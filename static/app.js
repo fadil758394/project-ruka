@@ -152,9 +152,27 @@
         ytPill.textContent = "YT Hub: Setup Needed";
         ytPill.className = "pill pill-warn";
       }
-      if (data.youtube?.download_available) {
+      const canDownloadYoutube = Boolean(
+        data.youtube?.download_available && !data.deployment?.is_vercel
+      );
+      if (canDownloadYoutube) {
         ytPill.textContent = "YT Hub: MP3 Ready";
         ytPill.className = "pill pill-ok";
+      }
+      const downloadNotice = $("ytDownloadNotice");
+      if (downloadNotice) {
+        const noticeText = $("ytDownloadNoticeText");
+        if (data.deployment?.is_vercel) {
+          noticeText.textContent =
+            "Unduh MP3 tidak dijalankan langsung di Vercel. Jalankan backend di komputer/server persistent, lalu hubungkan lewat tombol 🔌 Backend.";
+          downloadNotice.classList.remove("hidden");
+        } else if (!data.youtube?.download_available) {
+          noticeText.textContent =
+            "Unduh MP3 belum siap di backend ini. Pastikan yt-dlp dan FFmpeg terpasang.";
+          downloadNotice.classList.remove("hidden");
+        } else {
+          downloadNotice.classList.add("hidden");
+        }
       }
 
       const isVercel = Boolean(data.deployment?.is_vercel);
@@ -1443,6 +1461,9 @@
   let bookmarks = [];
 
   function renderTrackList(container, tracks, isBookmarks = false) {
+    const canDownloadYoutube = Boolean(
+      healthState.youtube?.download_available && !healthState.deployment?.is_vercel
+    );
     if (!tracks.length) {
       container.innerHTML = `<p class="muted small">${
         isBookmarks ? "No saved tracks yet." : "No matching songs found."
@@ -1464,7 +1485,11 @@
             <div class="track-actions">
               <button class="btn btn-primary btn-sm" data-preview="${idx}">▶</button>
               <a class="btn btn-secondary btn-sm" href="${escapeHtml(t.yt_music_url)}" target="_blank" rel="noopener" title="Open in YouTube Music">YT Music</a>
-              <a class="btn btn-ghost btn-sm" href="${escapeHtml(apiUrl(`/api/youtube/download/${encodeURIComponent(t.video_id)}`))}" title="Download authorized YouTube audio as MP3" data-download-mp3>MP3 ↓</a>
+              ${
+                canDownloadYoutube
+                  ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(apiUrl(`/api/youtube/download/${encodeURIComponent(t.video_id)}`))}" title="Download authorized YouTube audio as MP3" data-download-mp3>MP3 ↓</a>`
+                  : ""
+              }
               ${
                 isBookmarks
                   ? `<button class="btn btn-ghost btn-sm" data-unsave="${escapeHtml(t.video_id)}">✕</button>`
@@ -1531,7 +1556,11 @@
         <span class="muted"> · ${escapeHtml(track.artist || "")}</span>
       </div>
       <div class="track-actions">
-        <a class="btn btn-ghost btn-sm" href="${escapeHtml(apiUrl(`/api/youtube/download/${encodeURIComponent(track.video_id)}`))}" title="Download authorized YouTube audio as MP3" data-download-mp3>MP3 ↓</a>
+        ${
+          healthState.youtube?.download_available && !healthState.deployment?.is_vercel
+            ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(apiUrl(`/api/youtube/download/${encodeURIComponent(track.video_id)}`))}" title="Download authorized YouTube audio as MP3" data-download-mp3>MP3 ↓</a>`
+            : ""
+        }
         <a href="${escapeHtml(track.yt_music_url)}" target="_blank" rel="noopener">Open in YouTube Music ↗</a>
       </div>
     `;
