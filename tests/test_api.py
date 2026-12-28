@@ -133,3 +133,16 @@ def test_cloud_pin_and_vercel_publish_guard(monkeypatch):
 
     res_pub = client.post("/api/jobs/anyjob/publish", json={})
     assert res_pub.status_code == 403
+
+
+def test_firestore_write_requires_service_account(monkeypatch):
+    import pytest
+    from app.cloud_service import _firestore_auth_headers_and_params
+
+    monkeypatch.delenv("FIREBASE_SERVICE_ACCOUNT_JSON", raising=False)
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.setattr("app.cloud_service._read_dotenv", lambda: {})
+
+    with pytest.raises(RuntimeError, match="FIREBASE_SERVICE_ACCOUNT_JSON"):
+        _firestore_auth_headers_and_params(require_service_account=True)
+

@@ -1917,7 +1917,7 @@
 
     if (token !== mixerLoadToken) return;
     if (!Object.keys(loadedBuffers).length) {
-      toast("Gagal memuat audio dari Cloudflare R2 (cek CORS bucket R2).", "error");
+      toast("Gagal memuat audio dari Cloud Storage (cek CORS/akses publik bucket).", "error");
       return;
     }
 
@@ -2033,7 +2033,7 @@
       const data = await r.json();
       if ($("btnCloudPin")) $("btnCloudPin").classList.add("hidden");
       if (data.status && !data.status.configured) {
-        container.innerHTML = `<p class="muted small">Cloud Library belum aktif. Isi <code>FIREBASE_PROJECT_ID</code> (dan kunci Cloudflare R2 di laptop) pada <code>.env</code> / Vercel Environment Variables.</p>`;
+        container.innerHTML = `<p class="muted small">Cloud Library belum aktif. Isi <code>FIREBASE_PROJECT_ID</code> (dan kunci Supabase Storage / R2 di laptop) pada <code>.env</code> / Vercel Environment Variables.</p>`;
         return;
       }
       cloudTracks = data.tracks || [];
