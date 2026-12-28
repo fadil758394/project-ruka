@@ -3,13 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .config import ALLOWED_EXTENSIONS, JOBS_DIR, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, STATIC_DIR
+from .config import ALLOWED_EXTENSIONS, IS_VERCEL, JOBS_DIR, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, STATIC_DIR
 from .separator import (
     create_playlist,
     create_upload_path,
@@ -34,7 +34,7 @@ from .youtube_service import (
     set_youtube_api_key,
 )
 
-app = FastAPI(title="KaraokeSynth Studio", version="1.0.0")
+app = FastAPI(title="PROJECT RUKA", version="1.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -66,12 +66,28 @@ class JobFolderBody(BaseModel):
     folder_id: str | None = None
 
 
+_LOCAL_CLIENT_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _is_local_request(request: Request) -> bool:
+    if IS_VERCEL:
+        return False
+    host = request.client.host if request.client else ""
+    return host in _LOCAL_CLIENT_HOSTS
+
+
 @app.get("/api/health")
-def health() -> dict[str, Any]:
+def health(request: Request) -> dict[str, Any]:
     return {
         "status": "ok",
         "ai": detect_ai_capabilities(),
         "youtube": get_youtube_status(),
+        "deployment": {
+            "is_vercel": IS_VERCEL,
+            "studio_upload_enabled": not IS_VERCEL,
+            "can_edit_api_key": _is_local_request(request),
+            "max_upload_mb": MAX_UPLOAD_MB,
+        },
     }
 
 
@@ -152,6 +168,16 @@ async def api_separate(
     high_cut_hz: float = Form(6500.0),
     folder_id: str = Form(""),
 ) -> dict[str, Any]:
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=501,
+            detail=(
+                "Local AI Studio separation is disabled on Vercel Serverless "
+                "(4.5 MB upload limit & ephemeral storage). Run locally via setup_and_run.bat "
+                "or use Live Tab Reducer + YouTube Music Hub."
+            ),
+        )
+
     filename = file.filename or "audio.wav"
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
@@ -269,7 +295,12 @@ def api_youtube_status() -> dict[str, Any]:
 
 
 @app.post("/api/youtube/settings")
-def api_youtube_settings(body: YouTubeSettingsBody) -> dict[str, Any]:
+def api_youtube_settings(body: YouTubeSettingsBody, request: Request) -> dict[str, Any]:
+    if not _is_local_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Updating YOUTUBE_API_KEY via UI is restricted to localhost. Set YOUTUBE_API_KEY in environment variables instead.",
+        )
     set_youtube_api_key(body.api_key)
     return get_youtube_status()
 

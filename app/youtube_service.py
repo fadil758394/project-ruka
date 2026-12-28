@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -10,6 +11,7 @@ import httpx
 from .config import BOOKMARKS_FILE, SETTINGS_FILE, get_env_youtube_api_key
 
 YT_DATA_API_BASE = "https://www.googleapis.com/youtube/v3"
+_YT_IO_LOCK = threading.Lock()
 
 
 def _load_json(path, default):
@@ -26,15 +28,17 @@ def _save_json(path, data) -> None:
 
 
 def get_youtube_api_key() -> str:
-    settings = _load_json(SETTINGS_FILE, {})
+    with _YT_IO_LOCK:
+        settings = _load_json(SETTINGS_FILE, {})
     saved_key = str(settings.get("youtube_api_key", "")).strip()
     return saved_key or get_env_youtube_api_key()
 
 
 def set_youtube_api_key(api_key: str) -> None:
-    settings = _load_json(SETTINGS_FILE, {})
-    settings["youtube_api_key"] = api_key.strip()
-    _save_json(SETTINGS_FILE, settings)
+    with _YT_IO_LOCK:
+        settings = _load_json(SETTINGS_FILE, {})
+        settings["youtube_api_key"] = api_key.strip()
+        _save_json(SETTINGS_FILE, settings)
 
 
 def get_youtube_status() -> dict[str, Any]:
@@ -201,7 +205,10 @@ def search_tracks(query: str, limit: int = 12) -> dict[str, Any]:
 
     try:
         tracks = _search_via_ytmusicapi(q, limit=limit)
-        return {"source": "ytmusicapi", "tracks": tracks}
+        result: dict[str, Any] = {"source": "ytmusicapi", "tracks": tracks}
+        if api_err:
+            result["warning"] = f"YouTube Data API v3 gagal ({api_err}); memakai fallback ytmusicapi."
+        return result
     except Exception as yt_err:
         detail = api_err or str(yt_err)
         raise RuntimeError(
@@ -301,24 +308,26 @@ def fetch_playlist(url_or_id: str, limit: int = 50) -> dict[str, Any]:
         api_err = None
 
     try:
-        return _playlist_via_ytmusicapi(playlist_id, limit=limit)
+        result = _playlist_via_ytmusicapi(playlist_id, limit=limit)
+        if api_err:
+            result["warning"] = f"YouTube Data API v3 gagal ({api_err}); memakai fallback ytmusicapi."
+        return result
     except Exception as yt_err:
         detail = api_err or str(yt_err)
         raise RuntimeError(f"Could not load playlist metadata: {detail}") from yt_err
 
 
 def list_bookmarks() -> list[dict[str, Any]]:
-    data = _load_json(BOOKMARKS_FILE, [])
+    with _YT_IO_LOCK:
+        data = _load_json(BOOKMARKS_FILE, [])
     return data if isinstance(data, list) else []
 
 
 def add_bookmark(track: dict[str, Any]) -> list[dict[str, Any]]:
-    bookmarks = list_bookmarks()
     vid = track.get("video_id", "")
     if not vid:
         raise ValueError("Track must include video_id.")
-    bookmarks = [b for b in bookmarks if b.get("video_id") != vid]
-    bookmarks.insert(0, _build_track(
+    item = _build_track(
         video_id=vid,
         title=str(track.get("title", "Untitled")),
         artist=str(track.get("artist", "")),
@@ -326,12 +335,19 @@ def add_bookmark(track: dict[str, Any]) -> list[dict[str, Any]]:
         duration=str(track.get("duration", "")),
         thumbnail=str(track.get("thumbnail", "")),
         source=str(track.get("source", "bookmark")),
-    ))
-    _save_json(BOOKMARKS_FILE, bookmarks)
+    )
+    with _YT_IO_LOCK:
+        raw = _load_json(BOOKMARKS_FILE, [])
+        bookmarks = raw if isinstance(raw, list) else []
+        bookmarks = [b for b in bookmarks if b.get("video_id") != vid]
+        bookmarks.insert(0, item)
+        _save_json(BOOKMARKS_FILE, bookmarks)
     return bookmarks
 
 
 def remove_bookmark(video_id: str) -> list[dict[str, Any]]:
-    bookmarks = [b for b in list_bookmarks() if b.get("video_id") != video_id]
-    _save_json(BOOKMARKS_FILE, bookmarks)
+    with _YT_IO_LOCK:
+        raw = _load_json(BOOKMARKS_FILE, [])
+        bookmarks = [b for b in (raw if isinstance(raw, list) else []) if b.get("video_id") != video_id]
+        _save_json(BOOKMARKS_FILE, bookmarks)
     return bookmarks

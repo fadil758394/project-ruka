@@ -993,3 +993,66 @@ input[type="range"] {
   border-radius: 8px;
   border: 1px solid rgba(148, 163, 184, 0.14);
 }
+
+/* ---------- Synced LRC Lyrics ---------- */
+.lyrics-box {
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.lyrics-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lyrics-title,
+.lyrics-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lyrics-stage {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(8, 11, 18, 0.72);
+  text-align: center;
+  min-height: 54px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+.lyric-line.active {
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: #fde68a;
+  letter-spacing: 0.01em;
+}
+.lyric-line.next {
+  font-size: 0.85rem;
+  color: rgba(148, 163, 184, 0.75);
+}
+
+/* ---------- Remote AI Backend Bar ---------- */
+.backend-bar {
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.backend-bar-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}

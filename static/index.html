@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KaraokeSynth Studio — Vocal to Instrumental</title>
+  <title>PROJECT RUKA — Vocal to Instrumental & Karaoke Studio</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -17,7 +17,7 @@
           </svg>
         </div>
         <div>
-          <h1>KaraokeSynth Studio</h1>
+          <h1>PROJECT RUKA</h1>
           <p class="subtitle">Vocal-to-Instrumental · Live Tab Reducer · YouTube Music Hub</p>
         </div>
       </div>
@@ -26,6 +26,7 @@
         <span class="pill pill-ok" id="pillDsp">DSP Ready</span>
         <span class="pill pill-warn" id="pillAi">AI: Checking…</span>
         <span class="pill pill-muted" id="pillYt">YT Hub: …</span>
+        <button class="btn btn-ghost btn-sm" id="btnToggleBackend" type="button" title="Sambungkan ke GPU lokal (Cloudflare Tunnel) atau server AI lain">🔌 Backend</button>
       </div>
     </header>
 
@@ -44,6 +45,19 @@
         YouTube Music Hub
       </button>
     </nav>
+
+    <!-- Remote AI Backend URL Bar (for Vercel + Cloudflare Tunnel / Cloud GPU) -->
+    <div id="backendConfigBar" class="backend-bar hidden">
+      <div class="backend-bar-info">
+        <strong>AI Backend URL</strong>
+        <span class="muted small" id="backendModeLabel">Default (server ini)</span>
+      </div>
+      <div class="input-row">
+        <input type="url" id="backendUrlInput" placeholder="https://xxxx.trycloudflare.com (kosongkan untuk server bawaan)" />
+        <button class="btn btn-primary btn-sm" id="btnSaveBackendUrl" type="button">Connect</button>
+        <button class="btn btn-ghost btn-sm" id="btnClearBackendUrl" type="button">Reset</button>
+      </div>
+    </div>
 
     <!-- Toast Banner -->
     <div id="toast" class="toast hidden" role="status"></div>
@@ -126,6 +140,12 @@
             </div>
           </div>
 
+          <!-- Vercel Serverless Notice -->
+          <div class="callout hidden" id="vercelStudioNotice">
+            <strong>Mode Web-Only (Vercel Serverless):</strong>
+            Upload &amp; separasi langsung di server Vercel dinonaktifkan. Untuk memakai <strong>AI Demucs</strong> dari link Vercel ini, klik tombol <strong>🔌 Backend</strong> di kanan atas lalu masukkan URL <code>cloudflared</code> dari PC lokalmu.
+          </div>
+
           <!-- Demucs Notice -->
           <div class="callout hidden" id="demucsNotice">
             <strong>Demucs AI is not installed yet.</strong>
@@ -198,6 +218,27 @@
               <canvas id="vocalGuideCanvas" width="760" height="170"></canvas>
             </div>
 
+            <!-- Synced LRC Lyrics -->
+            <div class="lyrics-box" id="lyricsBox">
+              <div class="lyrics-head">
+                <div class="lyrics-title">
+                  <span class="badge">Lyrics (LRC)</span>
+                  <span class="mono small muted" id="lyricsMeta">No .lrc loaded</span>
+                </div>
+                <div class="lyrics-controls">
+                  <label class="btn btn-ghost btn-sm file-btn">
+                    📄 Load .LRC
+                    <input type="file" id="lrcFileInput" accept=".lrc,.txt" hidden />
+                  </label>
+                  <button class="btn btn-ghost btn-sm hidden" id="btnClearLyrics" type="button">✕ Clear</button>
+                </div>
+              </div>
+              <div class="lyrics-stage hidden" id="lyricsStage">
+                <div class="lyric-line active" id="lyricCurrent">♪ …</div>
+                <div class="lyric-line next" id="lyricNext"></div>
+              </div>
+            </div>
+
             <!-- Waveform & Transport -->
             <div class="transport-box">
               <canvas id="mixerWaveform" width="760" height="84"></canvas>
@@ -210,6 +251,24 @@
                 <label class="inline-control checkbox-control">
                   <input type="checkbox" id="chkAutoPlayNext" checked />
                   <span>Auto-next</span>
+                </label>
+                <label class="inline-control">
+                  <span>Key</span>
+                  <select id="mixerKeyShift" title="Transpose pitch (semitones)">
+                    <option value="-6">-6</option>
+                    <option value="-5">-5</option>
+                    <option value="-4">-4</option>
+                    <option value="-3">-3</option>
+                    <option value="-2">-2</option>
+                    <option value="-1">-1</option>
+                    <option value="0" selected>0</option>
+                    <option value="1">+1</option>
+                    <option value="2">+2</option>
+                    <option value="3">+3</option>
+                    <option value="4">+4</option>
+                    <option value="5">+5</option>
+                    <option value="6">+6</option>
+                  </select>
                 </label>
                 <label class="inline-control">
                   <span>Speed</span>
