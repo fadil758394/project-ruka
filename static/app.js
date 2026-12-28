@@ -2383,7 +2383,7 @@
         if (r.ok) {
           toast("Removed from Cloud Library");
           await loadCloudTracks();
-          renderJobs();
+          renderJobsList();
         } else {
           const err = await r.json().catch(() => ({}));
           toast(err.detail || "Gagal menghapus dari Cloud", "error");
@@ -2433,7 +2433,7 @@
       }
       cloudTracks = data.tracks || [];
       renderCloudTracks();
-      renderJobs();
+      renderJobsList();
     } catch (err) {
       container.innerHTML = `<p class="muted small">Gagal menghubungi server Cloud Library: ${escapeHtml(err?.message || "Network error")}</p>`;
     }
