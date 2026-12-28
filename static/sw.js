@@ -1,4 +1,4 @@
-const SHELL_CACHE = "ruka-shell-v2";
+const SHELL_CACHE = "ruka-shell-v3";
 const AUDIO_CACHE = "ruka-cloud-audio-v1";
 const MAX_CACHED_AUDIO = 24;
 

@@ -233,3 +233,25 @@ def test_publish_uploads_original_and_persists_lyrics(tmp_path: Path, monkeypatc
     ]
     assert result["original_url"] == "https://cdn.example/tracks/job1/original.mp3"
     assert result["lrc"] == "[00:05.00] Yoru ni kakeru"
+
+
+def test_romanize_lyrics_endpoint():
+    res = client.post(
+        "/api/lyrics/romanize",
+        json={"lines": ["さよなら", "ありがとう", "Hello World"]},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert len(body["lines"]) == 3
+    assert "sayonara" in body["lines"][0].lower()
+    assert "arigatou" in body["lines"][1].lower()
+
+
+def test_pwa_service_worker_and_manifest():
+    sw_res = client.get("/sw.js")
+    assert sw_res.status_code == 200
+    assert "ruka-cloud-audio" in sw_res.text
+
+    man_res = client.get("/static/manifest.json")
+    assert man_res.status_code == 200
+    assert man_res.json()["short_name"] == "PROJECT RUKA"

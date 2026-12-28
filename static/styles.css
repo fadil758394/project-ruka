@@ -1185,7 +1185,8 @@ body.stage-mode {
 }
 
 body.stage-mode .topbar,
-body.stage-mode .tabs,
+body.stage-mode .tab-bar,
+body.stage-mode .backend-bar,
 body.stage-mode .upload-card,
 body.stage-mode .library-card,
 body.stage-mode .stem-list,

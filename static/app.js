@@ -85,6 +85,11 @@
   let currentJob = null;
   let allJobs = [];
   let cloudTracks = [];
+  let cloudTrackIds = new Set();
+  let karaokeQueue = []; // [{ type: 'cloud'|'local', id, title, track?, job? }]
+  let lyricsOffsetSec = 0.0;
+  let showRomaji = false;
+  let currentRomajiLines = [];
   let playlists = [];
   let activeFolderFilter = "__all__"; // "__all__", "__unsorted__", or playlist id
   let playbackQueue = []; // array of completed job objects in current folder queue
@@ -441,6 +446,7 @@
               <div class="job-title">${isCurrent ? "♪ " : ""}${escapeHtml(j.title)}</div>
               <div class="job-meta">
                 <span class="pill ${statusColor}" style="padding:2px 7px;margin-right:6px;">${escapeHtml(j.status)}</span>
+                ${cloudTrackIds.has(j.id) ? `<span class="pill pill-ok" style="padding:2px 7px;margin-right:6px;">☁ Published</span>` : ""}
                 ${escapeHtml(engLabel)} · ${j.duration_sec ? fmtTime(j.duration_sec) : "—"} · ${escapeHtml(j.message || "")}
               </div>
             </div>
@@ -452,9 +458,10 @@
                 j.status === "completed"
                   ? `${
                       (healthState.deployment?.can_publish_cloud ?? (healthState.deployment?.can_edit_api_key !== false))
-                        ? `<button class="btn btn-ghost btn-sm" data-publish-job="${escapeHtml(j.id)}" title="Upload MP3 stems & lirik ke Cloud Library">☁ Publish</button>`
+                        ? `<button class="btn btn-ghost btn-sm" data-publish-job="${escapeHtml(j.id)}" title="Upload MP3 stems, original & lirik ke Cloud Library">${cloudTrackIds.has(j.id) ? "☁ Re-sync" : "☁ Publish"}</button>`
                         : ""
-                    }<a class="btn btn-secondary btn-sm" href="${escapeHtml(apiUrl(`/api/jobs/${j.id}/stems/instrumental?format=wav&download=true`))}" download="${escapeHtml(j.title)}_instrumental.wav" title="Download Instrumental WAV">↓ WAV</a>
+                    }<button class="btn btn-ghost btn-sm" data-queue-job="${escapeHtml(j.id)}" title="Tambahkan ke antrean Karaoke">+ Queue</button>
+                     <a class="btn btn-secondary btn-sm" href="${escapeHtml(apiUrl(`/api/jobs/${j.id}/stems/instrumental?format=wav&download=true`))}" download="${escapeHtml(j.title)}_instrumental.wav" title="Download Instrumental WAV">↓ WAV</a>
                      <button class="btn btn-primary btn-sm" data-open-job="${escapeHtml(j.id)}">Play</button>`
                   : ""
               }
@@ -496,6 +503,13 @@
       });
     });
 
+    container.querySelectorAll("[data-queue-job]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const job = allJobs.find((x) => x.id === btn.dataset.queueJob);
+        if (job) addToKaraokeQueue({ type: "local", id: job.id, title: job.title || "Untitled", job });
+      });
+    });
+
     container.querySelectorAll("[data-del-job]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const id = btn.dataset.delJob;
@@ -534,6 +548,7 @@
               body: JSON.stringify({
                 lrc: savedLrc,
                 folder_name: folderObj ? folderObj.name : "",
+                lrc_offset: getSavedLrcOffset(id),
               }),
             });
           };
@@ -717,6 +732,11 @@
         const active = await vocalGuide.toggleMic();
         $("btnToggleGuideMic").classList.toggle("active-toggle", active);
         $("btnToggleGuideMic").textContent = active ? "🎤 Mic: ON" : "🎤 Mic";
+        if (!active && $("btnToggleGuideMonitor")) {
+          vocalGuide.setMonitor(false);
+          $("btnToggleGuideMonitor").classList.remove("active-toggle");
+          $("btnToggleGuideMonitor").textContent = "🎧 Echo";
+        }
         $("vocalGuideScore").className = active
           ? "mono small pill pill-live"
           : "mono small pill pill-muted";
@@ -734,6 +754,62 @@
       $("btnToggleGuideTone").classList.toggle("active-toggle", next);
     });
   }
+
+  if ($("btnToggleGuideMonitor") && vocalGuide) {
+    $("btnToggleGuideMonitor").addEventListener("click", async () => {
+      try {
+        if (!vocalGuide.micActive) {
+          const active = await vocalGuide.toggleMic();
+          if ($("btnToggleGuideMic")) {
+            $("btnToggleGuideMic").classList.toggle("active-toggle", active);
+            $("btnToggleGuideMic").textContent = active ? "🎤 Mic: ON" : "🎤 Mic";
+          }
+          if ($("vocalGuideScore")) {
+            $("vocalGuideScore").className = active
+              ? "mono small pill pill-live"
+              : "mono small pill pill-muted";
+          }
+        }
+        const mon = vocalGuide.setMonitor(!vocalGuide.monitorEnabled);
+        $("btnToggleGuideMonitor").classList.toggle("active-toggle", mon);
+        $("btnToggleGuideMonitor").textContent = mon ? "🎧 Echo: ON" : "🎧 Echo";
+        if (mon) toast("Mic Monitor + Echo aktif (gunakan earphone agar tidak feedback).", "success");
+      } catch (err) {
+        toast(err.message || "Gagal mengaktifkan mic monitor", "error");
+      }
+    });
+  }
+
+  function setStageMode(enabled) {
+    document.body.classList.toggle("stage-mode", enabled);
+    if ($("btnToggleStageMode")) {
+      $("btnToggleStageMode").classList.toggle("active-toggle", enabled);
+      $("btnToggleStageMode").textContent = enabled ? "✕ Exit Stage" : "⛶ Stage";
+    }
+    if (enabled) {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+    } else if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
+  if ($("btnToggleStageMode")) {
+    $("btnToggleStageMode").addEventListener("click", () => {
+      setStageMode(!document.body.classList.contains("stage-mode"));
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && document.body.classList.contains("stage-mode")) {
+      setStageMode(false);
+    }
+  });
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && document.body.classList.contains("stage-mode")) {
+      setStageMode(false);
+    }
+  });
 
   function stemDownloadUrl(jobId, stemName, format) {
     return apiUrl(`/api/jobs/${encodeURIComponent(jobId)}/stems/${encodeURIComponent(stemName)}?format=${format}&download=true`);
@@ -973,9 +1049,74 @@
     );
   }
 
-  // ---------- Synced LRC Lyrics ----------
+  // ---------- Synced LRC Lyrics (Offset + Romaji + Inline Editor) ----------
   let currentLyrics = []; // [{ time: sec, text: str }]
   let currentRawLrc = "";
+
+  function getSavedLrcOffset(jobId) {
+    if (!jobId) return 0.0;
+    const cleanId = String(jobId).replace(/^cloud_/, "");
+    if (currentJob && (currentJob.id === jobId || currentJob.id === `cloud_${cleanId}`)) {
+      return Number(lyricsOffsetSec || 0);
+    }
+    try {
+      const val = parseFloat(localStorage.getItem(`ruka_lrc_offset_${cleanId}`) || "0");
+      return Number.isFinite(val) ? val : 0.0;
+    } catch (_) {
+      return 0.0;
+    }
+  }
+
+  function setLyricsOffset(sec) {
+    lyricsOffsetSec = Math.round(Number(sec || 0) * 10) / 10;
+    if ($("lrcOffsetLabel")) {
+      const sign = lyricsOffsetSec > 0 ? "+" : "";
+      $("lrcOffsetLabel").textContent = `${sign}${lyricsOffsetSec.toFixed(1)}s`;
+    }
+    if (currentJob) {
+      const cleanId = String(currentJob.id).replace(/^cloud_/, "");
+      try { localStorage.setItem(`ruka_lrc_offset_${cleanId}`, String(lyricsOffsetSec)); } catch (_) {}
+    }
+    if (currentLyrics.length) renderLyricsForTime(getCurrentPlaybackTime());
+  }
+
+  function renderKaraokeQueue() {
+    const bar = $("karaokeQueueBar");
+    const list = $("karaokeQueueList");
+    const count = $("karaokeQueueCount");
+    if (!bar || !list) return;
+    bar.classList.toggle("hidden", karaokeQueue.length === 0);
+    if (count) count.textContent = `Queue (${karaokeQueue.length})`;
+    list.innerHTML = karaokeQueue
+      .map(
+        (item, idx) => `
+          <span class="queue-chip">
+            <span>${idx + 1}. ${item.type === "cloud" ? "☁ " : ""}${escapeHtml(item.title)}</span>
+            <button type="button" data-rm-queue="${idx}" title="Hapus dari antrean">✕</button>
+          </span>
+        `
+      )
+      .join("");
+    list.querySelectorAll("[data-rm-queue]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        karaokeQueue.splice(Number(btn.dataset.rmQueue), 1);
+        renderKaraokeQueue();
+      });
+    });
+  }
+
+  function addToKaraokeQueue(item) {
+    karaokeQueue.push(item);
+    renderKaraokeQueue();
+    toast(`Ditambahkan ke Queue: "${item.title}" (#${karaokeQueue.length})`);
+  }
+
+  if ($("btnClearQueue")) {
+    $("btnClearQueue").addEventListener("click", () => {
+      karaokeQueue = [];
+      renderKaraokeQueue();
+    });
+  }
 
   function parseLrc(rawText) {
     const lines = String(rawText || "").split(/\r?\n/);
@@ -1002,35 +1143,79 @@
   function renderLyricsForTime(curSec) {
     const stage = $("lyricsStage");
     if (!stage || !currentLyrics.length) return;
+    const effectiveSec = curSec + (lyricsOffsetSec || 0);
     let activeIdx = -1;
     for (let i = 0; i < currentLyrics.length; i++) {
-      if (currentLyrics[i].time <= curSec + 0.08) activeIdx = i;
+      if (currentLyrics[i].time <= effectiveSec + 0.08) activeIdx = i;
       else break;
     }
     const curEl = $("lyricCurrent");
     const nextEl = $("lyricNext");
+    const curRom = $("lyricCurrentRomaji");
+    const nextRom = $("lyricNextRomaji");
     if (activeIdx < 0) {
       curEl.textContent = "♪ …";
       nextEl.textContent = currentLyrics[0]?.text || "";
+      if (curRom) { curRom.textContent = ""; curRom.classList.add("hidden"); }
+      if (nextRom) {
+        const r0 = showRomaji ? (currentRomajiLines[0] || "") : "";
+        nextRom.textContent = r0;
+        nextRom.classList.toggle("hidden", !r0 || r0 === (currentLyrics[0]?.text || ""));
+      }
     } else {
       curEl.textContent = currentLyrics[activeIdx].text;
       nextEl.textContent = currentLyrics[activeIdx + 1]?.text || "";
+      if (curRom) {
+        const rc = showRomaji ? (currentRomajiLines[activeIdx] || "") : "";
+        curRom.textContent = rc;
+        curRom.classList.toggle("hidden", !rc || rc === currentLyrics[activeIdx].text);
+      }
+      if (nextRom) {
+        const rn = showRomaji ? (currentRomajiLines[activeIdx + 1] || "") : "";
+        nextRom.textContent = rn;
+        nextRom.classList.toggle("hidden", !rn || rn === (currentLyrics[activeIdx + 1]?.text || ""));
+      }
     }
+  }
+
+  async function fetchRomajiForCurrentLyrics() {
+    if (!currentLyrics.length) {
+      currentRomajiLines = [];
+      return;
+    }
+    try {
+      const r = await fetch(apiUrl("/api/lyrics/romanize"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lines: currentLyrics.map((l) => l.text) }),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        currentRomajiLines = Array.isArray(data.lines) ? data.lines : [];
+      }
+    } catch (_) {}
+    renderLyricsForTime(getCurrentPlaybackTime());
   }
 
   function setLyrics(entries, label = "", rawText = "") {
     currentLyrics = entries || [];
     currentRawLrc = rawText || "";
+    currentRomajiLines = [];
     const hasLyrics = currentLyrics.length > 0;
     if ($("lyricsStage")) $("lyricsStage").classList.toggle("hidden", !hasLyrics);
     if ($("btnClearLyrics")) $("btnClearLyrics").classList.toggle("hidden", !hasLyrics);
     if ($("btnDownloadLrc")) $("btnDownloadLrc").classList.toggle("hidden", !hasLyrics || !currentRawLrc);
+    if ($("btnRomajiLrc")) $("btnRomajiLrc").classList.toggle("hidden", !hasLyrics);
+    if ($("lrcOffsetGroup")) $("lrcOffsetGroup").classList.toggle("hidden", !hasLyrics);
     if ($("lyricsMeta")) {
       $("lyricsMeta").textContent = hasLyrics
         ? `${currentLyrics.length} lines${label ? ` · ${label}` : ""}`
         : "No .lrc loaded";
     }
-    if (hasLyrics) renderLyricsForTime(getCurrentPlaybackTime());
+    if (hasLyrics) {
+      renderLyricsForTime(getCurrentPlaybackTime());
+      if (showRomaji) fetchRomajiForCurrentLyrics();
+    }
   }
 
   async function saveJobLyricsToServer(jobId, rawLrc) {
@@ -1100,6 +1285,63 @@
         try { localStorage.removeItem(`ruka_lrc_${currentJob.id}`); } catch (_) {}
       }
       setLyrics([]);
+    });
+  }
+
+  if ($("btnLrcOffsetDown")) {
+    $("btnLrcOffsetDown").addEventListener("click", () => setLyricsOffset(lyricsOffsetSec - 0.5));
+  }
+  if ($("btnLrcOffsetUp")) {
+    $("btnLrcOffsetUp").addEventListener("click", () => setLyricsOffset(lyricsOffsetSec + 0.5));
+  }
+  if ($("btnRomajiLrc")) {
+    $("btnRomajiLrc").addEventListener("click", async () => {
+      showRomaji = !showRomaji;
+      $("btnRomajiLrc").classList.toggle("active-toggle", showRomaji);
+      if (showRomaji && !currentRomajiLines.length) {
+        await fetchRomajiForCurrentLyrics();
+      } else {
+        renderLyricsForTime(getCurrentPlaybackTime());
+      }
+    });
+  }
+  if ($("btnEditLrc")) {
+    $("btnEditLrc").addEventListener("click", () => {
+      const wrap = $("lrcEditorWrap");
+      const ta = $("lrcEditorTextarea");
+      if (!wrap || !ta) return;
+      const opening = wrap.classList.contains("hidden");
+      if (opening) ta.value = currentRawLrc || "";
+      wrap.classList.toggle("hidden", !opening);
+    });
+  }
+  if ($("btnCancelLrcEdit")) {
+    $("btnCancelLrcEdit").addEventListener("click", () => {
+      if ($("lrcEditorWrap")) $("lrcEditorWrap").classList.add("hidden");
+    });
+  }
+  if ($("btnSaveLrcEdit")) {
+    $("btnSaveLrcEdit").addEventListener("click", async () => {
+      const ta = $("lrcEditorTextarea");
+      if (!ta) return;
+      const raw = ta.value.trim();
+      if (!raw) {
+        setLyrics([]);
+        $("lrcEditorWrap").classList.add("hidden");
+        return;
+      }
+      const parsed = parseLrc(raw);
+      if (!parsed.length) {
+        toast("Format .lrc harus punya timestamp seperti [00:12.00] Teks lirik.", "error");
+        return;
+      }
+      if (currentJob) {
+        try { localStorage.setItem(`ruka_lrc_${currentJob.id}`, raw); } catch (_) {}
+        await saveJobLyricsToServer(currentJob.id, raw);
+      }
+      setLyrics(parsed, "edited", raw);
+      $("lrcEditorWrap").classList.add("hidden");
+      toast(`Lirik diperbarui (${parsed.length} baris)!`, "success");
     });
   }
 
@@ -1204,7 +1446,13 @@
 
     if (mixer.playing) {
       if (cur >= mixer.duration) {
-        if ($("chkAutoPlayNext")?.checked) {
+        if (vocalGuide && typeof vocalGuide.getScoreSummary === "function") {
+          const summary = vocalGuide.getScoreSummary();
+          if (summary.active) {
+            toast(`🏆 Skor Karaoke: ${summary.pct}% (Grade ${summary.grade})!`, "success");
+          }
+        }
+        if (karaokeQueue.length > 0 || $("chkAutoPlayNext")?.checked) {
           playNextInQueue(true);
         } else {
           stopMixer();
@@ -1216,6 +1464,21 @@
   }
 
   async function playNextInQueue(fromEnded = false) {
+    if (karaokeQueue.length > 0) {
+      const nextItem = karaokeQueue.shift();
+      renderKaraokeQueue();
+      if (nextItem.type === "cloud" && nextItem.track) {
+        await openCloudTrackInMixer(nextItem.track);
+        return;
+      }
+      if (nextItem.type === "local" && nextItem.job) {
+        const r = await fetch(apiUrl(`/api/jobs/${nextItem.job.id}`));
+        if (r.ok) {
+          await openJobInMixer(await r.json(), true);
+          return;
+        }
+      }
+    }
     const queue = playbackQueue.length
       ? playbackQueue
       : getFilteredJobs().filter((j) => j.status === "completed");
@@ -1335,6 +1598,7 @@
       const guideBuf = mixer.buffers.vocals || mixer.buffers.original || mixer.buffers.instrumental;
       vocalGuide.loadFromBuffer(guideBuf);
     }
+    setLyricsOffset(getSavedLrcOffset(job.id));
     loadSavedLyricsForJob(job.id);
 
     const safeTitle = job.title || "track";
@@ -1982,6 +2246,7 @@
       vocalGuide.loadFromBuffer(guideBuf);
     }
 
+    setLyricsOffset(Number(track.lrc_offset || 0));
     if (track.lrc) {
       const parsed = parseLrc(track.lrc);
       setLyrics(parsed, "Cloud", track.lrc);
@@ -2004,28 +2269,78 @@
     startMixerPlayback(0);
   }
 
+  function syncCloudFolderFilterOptions() {
+    const sel = $("cloudFolderFilter");
+    if (!sel) return;
+    const prev = sel.value;
+    const folders = Array.from(
+      new Set(cloudTracks.map((t) => (t.folder_name || "").trim()).filter(Boolean))
+    ).sort();
+    sel.innerHTML =
+      `<option value="">Semua Folder</option>` +
+      folders.map((f) => `<option value="${escapeHtml(f)}">📁 ${escapeHtml(f)}</option>`).join("");
+    if (folders.includes(prev)) sel.value = prev;
+  }
+
+  function updateCloudQuotaBadge() {
+    const badge = $("cloudQuotaBadge");
+    if (!badge) return;
+    const count = cloudTracks.length;
+    let estMb = 0;
+    for (const t of cloudTracks) {
+      const dur = Number(t.duration_sec || 220);
+      const kbps = t.original_url ? 448 : 320;
+      estMb += (dur * (kbps / 8)) / 1024;
+    }
+    badge.textContent = count
+      ? `${count} lagu · ~${Math.round(estMb)} MB / 1 GB`
+      : "0 lagu";
+  }
+
   function renderCloudTracks() {
     const container = $("cloudTracksList");
     if (!container) return;
+    cloudTrackIds = new Set(cloudTracks.map((t) => t.id));
+    updateCloudQuotaBadge();
+    syncCloudFolderFilterOptions();
+
     if (!cloudTracks.length) {
       container.innerHTML = `<p class="muted small">Belum ada lagu di Cloud Library. Proses lagu di laptop lalu klik <strong>☁ Publish</strong>.</p>`;
       return;
     }
+
+    const q = ($("cloudSearchInput")?.value || "").trim().toLowerCase();
+    const folderFilter = ($("cloudFolderFilter")?.value || "").trim();
+    const filtered = cloudTracks.filter((t) => {
+      if (folderFilter && (t.folder_name || "").trim() !== folderFilter) return false;
+      if (q) {
+        const hay = `${t.title || ""} ${t.folder_name || ""} ${t.published_by || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      container.innerHTML = `<p class="muted small">Tidak ada lagu Cloud yang cocok dengan pencarian/filter.</p>`;
+      return;
+    }
+
     const canDelete = (healthState.deployment?.can_publish_cloud ?? (healthState.deployment?.can_edit_api_key !== false));
-    container.innerHTML = cloudTracks
+    container.innerHTML = filtered
       .map(
-        (t, idx) => `
+        (t) => `
           <div class="job-item">
             <div class="job-info">
               <div class="job-title">☁ ${escapeHtml(t.title || "Untitled")}</div>
               <div class="job-meta">
                 <span class="pill pill-ok" style="padding:2px 7px;margin-right:6px;">Cloud MP3</span>
-                ${t.folder_name ? `📁 ${escapeHtml(t.folder_name)} · ` : ""}${t.duration_sec ? fmtTime(t.duration_sec) : "—"}${t.lrc ? " · 📄 LRC" : ""}
+                ${t.folder_name ? `📁 ${escapeHtml(t.folder_name)} · ` : ""}${t.duration_sec ? fmtTime(t.duration_sec) : "—"}${t.original_url ? " · 🎵 Orig" : ""}${t.lrc ? " · 📄 LRC" : ""}${t.published_by ? ` · 👤 ${escapeHtml(t.published_by)}` : ""}
               </div>
             </div>
             <div class="job-actions">
+              <button class="btn btn-ghost btn-sm" data-queue-cloud="${escapeHtml(t.id)}" title="Tambahkan ke antrean Karaoke">+ Queue</button>
               <a class="btn btn-secondary btn-sm" href="${escapeHtml(t.instrumental_url || "#")}" target="_blank" rel="noopener" download>↓ MP3</a>
-              <button class="btn btn-primary btn-sm" data-play-cloud="${idx}">Play</button>
+              <button class="btn btn-primary btn-sm" data-play-cloud="${escapeHtml(t.id)}">Play</button>
               ${canDelete ? `<button class="btn btn-ghost btn-sm" data-del-cloud="${escapeHtml(t.id)}">Unpublish</button>` : ""}
             </div>
           </div>
@@ -2035,19 +2350,40 @@
 
     container.querySelectorAll("[data-play-cloud]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const track = cloudTracks[Number(btn.dataset.playCloud)];
+        const track = cloudTracks.find((x) => x.id === btn.dataset.playCloud);
         if (track) openCloudTrackInMixer(track);
+      });
+    });
+
+    container.querySelectorAll("[data-queue-cloud]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const track = cloudTracks.find((x) => x.id === btn.dataset.queueCloud);
+        if (track) addToKaraokeQueue({ type: "cloud", id: track.id, title: track.title || "Untitled", track });
       });
     });
 
     container.querySelectorAll("[data-del-cloud]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const id = btn.dataset.delCloud;
-        if (!window.confirm("Hapus lagu ini dari Cloud Library (Firestore + R2)?")) return;
-        const r = await fetch(apiUrl(`/api/cloud/tracks/${encodeURIComponent(id)}`), { method: "DELETE" });
+        if (!window.confirm("Hapus lagu ini dari Cloud Library (Firestore + Storage)?")) return;
+        const doDel = async () => {
+          const headers = {};
+          const pin = getCloudPin();
+          if (pin) headers["X-Ruka-Pin"] = pin;
+          return fetch(apiUrl(`/api/cloud/tracks/${encodeURIComponent(id)}`), { method: "DELETE", headers });
+        };
+        let r = await doDel();
+        if (r.status === 401) {
+          const entered = window.prompt("Masukkan PIN Cloud Library untuk Unpublish:");
+          if (entered) {
+            try { localStorage.setItem("ruka_cloud_pin", entered.trim()); } catch (_) {}
+            r = await doDel();
+          }
+        }
         if (r.ok) {
           toast("Removed from Cloud Library");
           await loadCloudTracks();
+          renderJobs();
         } else {
           const err = await r.json().catch(() => ({}));
           toast(err.detail || "Gagal menghapus dari Cloud", "error");
@@ -2097,6 +2433,7 @@
       }
       cloudTracks = data.tracks || [];
       renderCloudTracks();
+      renderJobs();
     } catch (err) {
       container.innerHTML = `<p class="muted small">Gagal menghubungi server Cloud Library: ${escapeHtml(err?.message || "Network error")}</p>`;
     }
@@ -2112,6 +2449,17 @@
       try { localStorage.setItem("ruka_cloud_pin", pin.trim()); } catch (_) {}
       await loadCloudTracks();
     });
+  }
+
+  if ($("cloudSearchInput")) {
+    $("cloudSearchInput").addEventListener("input", renderCloudTracks);
+  }
+  if ($("cloudFolderFilter")) {
+    $("cloudFolderFilter").addEventListener("change", renderCloudTracks);
+  }
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 
   // ---------- Boot ----------
