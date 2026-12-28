@@ -2023,13 +2023,32 @@
       const headers = {};
       const pin = getCloudPin();
       if (pin) headers["X-Ruka-Pin"] = pin;
-      const r = await fetch(apiUrl("/api/cloud/tracks"), { headers });
+
+      let r;
+      try {
+        r = await fetch(apiUrl("/api/cloud/tracks"), { headers });
+      } catch (err) {
+        if (backendBaseUrl) {
+          r = await fetch("/api/cloud/tracks", { headers });
+        } else {
+          throw err;
+        }
+      }
+      if (!r.ok && backendBaseUrl && r.status !== 401) {
+        r = await fetch("/api/cloud/tracks", { headers });
+      }
+
       if (r.status === 401) {
         if ($("btnCloudPin")) $("btnCloudPin").classList.remove("hidden");
         container.innerHTML = `<p class="muted small">Cloud Library dikunci dengan PIN. Klik <strong>🔒 Enter PIN</strong> di kanan atas.</p>`;
         return;
       }
-      if (!r.ok) return;
+      if (!r.ok) {
+        const errBody = await r.json().catch(() => ({}));
+        const detail = errBody.detail || `HTTP ${r.status}`;
+        container.innerHTML = `<p class="muted small">Gagal memuat Cloud Library: ${escapeHtml(detail)}</p>`;
+        return;
+      }
       const data = await r.json();
       if ($("btnCloudPin")) $("btnCloudPin").classList.add("hidden");
       if (data.status && !data.status.configured) {
@@ -2038,7 +2057,9 @@
       }
       cloudTracks = data.tracks || [];
       renderCloudTracks();
-    } catch (_) {}
+    } catch (err) {
+      container.innerHTML = `<p class="muted small">Gagal menghubungi server Cloud Library: ${escapeHtml(err?.message || "Network error")}</p>`;
+    }
   }
 
   if ($("btnRefreshCloud")) {
