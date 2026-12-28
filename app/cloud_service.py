@@ -96,12 +96,12 @@ def _firestore_base_url(project_id: str) -> str:
     )
 
 
-def _firestore_auth_headers_and_params() -> tuple[dict[str, str], dict[str, str]]:
-    """Use local Service Account Bearer token when configured; fall back to FIREBASE_API_KEY."""
+def _firestore_auth_headers_and_params(require_service_account: bool = False) -> tuple[dict[str, str], dict[str, str]]:
+    """Use local Service Account Bearer token when configured; fall back to FIREBASE_API_KEY for reads."""
     headers: dict[str, str] = {}
     params: dict[str, str] = {}
 
-    sa_path_raw = _get_env("FIREBASE_SERVICE_ACCOUNT_JSON")
+    sa_path_raw = _get_env("FIREBASE_SERVICE_ACCOUNT_JSON") or _get_env("GOOGLE_APPLICATION_CREDENTIALS")
     if sa_path_raw:
         sa_path = Path(sa_path_raw)
         if not sa_path.is_absolute():
@@ -119,8 +119,24 @@ def _firestore_auth_headers_and_params() -> tuple[dict[str, str], dict[str, str]
                 if creds.token:
                     headers["Authorization"] = f"Bearer {creds.token}"
                     return headers, params
-            except Exception:
-                pass
+            except ImportError as exc:
+                if require_service_account:
+                    raise RuntimeError(
+                        "Package 'google-auth' belum terpasang. Jalankan: pip install google-auth"
+                    ) from exc
+            except Exception as exc:
+                if require_service_account:
+                    raise RuntimeError(
+                        f"Gagal memuat Firebase Service Account ({sa_path.name}): {exc}"
+                    ) from exc
+        elif require_service_account:
+            raise RuntimeError(
+                f"File Firebase Service Account tidak ditemukan: {sa_path_raw}"
+            )
+    elif require_service_account:
+        raise RuntimeError(
+            "FIREBASE_SERVICE_ACCOUNT_JSON belum diset di .env (diperlukan untuk publish/delete ke Firestore)."
+        )
 
     api_key = _get_env("FIREBASE_API_KEY")
     if api_key:
@@ -316,7 +332,7 @@ def publish_job_to_cloud(
         "published_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    headers, params = _firestore_auth_headers_and_params()
+    headers, params = _firestore_auth_headers_and_params(require_service_account=True)
     doc_url = f"{_firestore_base_url(project_id)}/{job_id}"
     with httpx.Client(timeout=15.0) as client:
         resp = client.patch(
@@ -336,7 +352,7 @@ def delete_cloud_track(track_id: str) -> bool:
     if not project_id:
         raise RuntimeError("FIREBASE_PROJECT_ID belum dikonfigurasi.")
 
-    headers, params = _firestore_auth_headers_and_params()
+    headers, params = _firestore_auth_headers_and_params(require_service_account=True)
     doc_url = f"{_firestore_base_url(project_id)}/{track_id}"
     with httpx.Client(timeout=15.0) as client:
         resp = client.delete(doc_url, headers=headers, params=params)

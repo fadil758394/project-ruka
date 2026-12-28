@@ -1917,7 +1917,7 @@
 
     if (token !== mixerLoadToken) return;
     if (!Object.keys(loadedBuffers).length) {
-      toast("Gagal memuat audio dari Cloudflare R2 (cek CORS bucket R2).", "error");
+      toast("Gagal memuat audio dari Cloud Storage (cek CORS/akses publik bucket).", "error");
       return;
     }
 
@@ -2023,22 +2023,43 @@
       const headers = {};
       const pin = getCloudPin();
       if (pin) headers["X-Ruka-Pin"] = pin;
-      const r = await fetch(apiUrl("/api/cloud/tracks"), { headers });
+
+      let r;
+      try {
+        r = await fetch(apiUrl("/api/cloud/tracks"), { headers });
+      } catch (err) {
+        if (backendBaseUrl) {
+          r = await fetch("/api/cloud/tracks", { headers });
+        } else {
+          throw err;
+        }
+      }
+      if (!r.ok && backendBaseUrl && r.status !== 401) {
+        r = await fetch("/api/cloud/tracks", { headers });
+      }
+
       if (r.status === 401) {
         if ($("btnCloudPin")) $("btnCloudPin").classList.remove("hidden");
         container.innerHTML = `<p class="muted small">Cloud Library dikunci dengan PIN. Klik <strong>🔒 Enter PIN</strong> di kanan atas.</p>`;
         return;
       }
-      if (!r.ok) return;
+      if (!r.ok) {
+        const errBody = await r.json().catch(() => ({}));
+        const detail = errBody.detail || `HTTP ${r.status}`;
+        container.innerHTML = `<p class="muted small">Gagal memuat Cloud Library: ${escapeHtml(detail)}</p>`;
+        return;
+      }
       const data = await r.json();
       if ($("btnCloudPin")) $("btnCloudPin").classList.add("hidden");
       if (data.status && !data.status.configured) {
-        container.innerHTML = `<p class="muted small">Cloud Library belum aktif. Isi <code>FIREBASE_PROJECT_ID</code> (dan kunci Cloudflare R2 di laptop) pada <code>.env</code> / Vercel Environment Variables.</p>`;
+        container.innerHTML = `<p class="muted small">Cloud Library belum aktif. Isi <code>FIREBASE_PROJECT_ID</code> (dan kunci Supabase Storage / R2 di laptop) pada <code>.env</code> / Vercel Environment Variables.</p>`;
         return;
       }
       cloudTracks = data.tracks || [];
       renderCloudTracks();
-    } catch (_) {}
+    } catch (err) {
+      container.innerHTML = `<p class="muted small">Gagal menghubungi server Cloud Library: ${escapeHtml(err?.message || "Network error")}</p>`;
+    }
   }
 
   if ($("btnRefreshCloud")) {
