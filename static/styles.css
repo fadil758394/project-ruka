@@ -1056,3 +1056,177 @@ input[type="range"] {
   gap: 10px;
   flex-wrap: wrap;
 }
+
+
+/* ---------- v2.0 Karaoke Stage Mode, Romaji, Editor, Queue & Cloud Filters ---------- */
+.lrc-offset-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 8px;
+}
+
+.lrc-editor-wrap {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lrc-editor-wrap textarea {
+  width: 100%;
+  background: rgba(15, 23, 42, 0.9);
+  color: #e2e8f0;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.lrc-editor-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.lyric-romaji {
+  font-size: 0.95rem;
+  color: #7dd3fc;
+  margin-top: 2px;
+  letter-spacing: 0.02em;
+}
+
+.lyric-romaji.next {
+  font-size: 0.82rem;
+  color: rgba(148, 163, 184, 0.72);
+}
+
+.cloud-filter-bar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.cloud-filter-bar input[type="search"] {
+  flex: 1 1 220px;
+  background: rgba(15, 23, 42, 0.75);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 0.9rem;
+}
+
+.cloud-filter-bar select {
+  background: rgba(15, 23, 42, 0.75);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 0.9rem;
+}
+
+.queue-bar {
+  margin: 12px 0;
+  padding: 10px 12px;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 12px;
+}
+
+.queue-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.queue-list {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.queue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.queue-chip button {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 0.85rem;
+}
+
+.queue-chip button:hover {
+  color: #f87171;
+}
+
+/* Fullscreen TV / Karaoke Stage Mode */
+body.stage-mode {
+  overflow: hidden;
+}
+
+body.stage-mode .topbar,
+body.stage-mode .tabs,
+body.stage-mode .upload-card,
+body.stage-mode .library-card,
+body.stage-mode .stem-list,
+body.stage-mode .export-bar {
+  display: none !important;
+}
+
+body.stage-mode .studio-grid {
+  display: block;
+}
+
+body.stage-mode .mixer-card {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  border-radius: 0;
+  margin: 0;
+  padding: 20px 28px;
+  overflow-y: auto;
+  background: radial-gradient(circle at top, #1e1b4b 0%, #090d1a 75%);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+body.stage-mode .lyrics-stage {
+  padding: 28px 20px;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+body.stage-mode .lyric-line.active {
+  font-size: clamp(1.7rem, 3.6vw, 2.8rem);
+}
+
+body.stage-mode .lyric-romaji {
+  font-size: clamp(1.05rem, 2vw, 1.5rem);
+}
+
+body.stage-mode .lyric-line.next {
+  font-size: clamp(1.1rem, 2vw, 1.55rem);
+}

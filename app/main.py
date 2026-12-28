@@ -22,6 +22,7 @@ from .config import ALLOWED_EXTENSIONS, IS_VERCEL, JOBS_DIR, MAX_UPLOAD_BYTES, M
 from .lyrics_service import (
     detect_whisper_available,
     generate_whisper_lrc,
+    romanize_lrc_lines,
     search_lrclib,
 )
 from .separator import (
@@ -90,9 +91,15 @@ class SaveLyricsBody(BaseModel):
     lrc: str = ""
 
 
+class RomanizeLyricsBody(BaseModel):
+    lines: list[str] = []
+
+
 class PublishCloudBody(BaseModel):
     lrc: str = ""
     folder_name: str = ""
+    lrc_offset: float = 0.0
+    published_by: str = ""
 
 
 _LOCAL_CLIENT_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
@@ -426,6 +433,11 @@ def api_remove_bookmark(video_id: str) -> dict[str, Any]:
 # ---------- Synced Lyrics API (LRCLIB + Local Whisper AI) ----------
 
 
+@app.post("/api/lyrics/romanize")
+def api_romanize_lyrics(body: RomanizeLyricsBody) -> dict[str, Any]:
+    return romanize_lrc_lines(body.lines[:500])
+
+
 @app.get("/api/lyrics/search")
 def api_search_lyrics(
     q: str = Query(..., min_length=1),
@@ -571,6 +583,8 @@ def api_publish_job(job_id: str, body: PublishCloudBody, request: Request) -> di
             job_dir=job_dir,
             lrc_text=body.lrc,
             folder_name=body.folder_name,
+            lrc_offset=body.lrc_offset,
+            published_by=body.published_by,
         )
         return {"published": True, "track": track}
     except RuntimeError as exc:
@@ -597,3 +611,8 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 @app.get("/")
 def serve_index():
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/sw.js")
+def serve_service_worker():
+    return FileResponse(STATIC_DIR / "sw.js", media_type="application/javascript")

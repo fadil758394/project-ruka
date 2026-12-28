@@ -86,6 +86,7 @@ def get_cloud_status() -> dict[str, Any]:
         "r2_configured": r2_ready,
         "has_boto3": has_boto3,
         "pin_required": bool(get_cloud_access_pin()),
+        "publisher_name": _get_env("CLOUD_PUBLISHER_NAME", ""),
     }
 
 
@@ -282,6 +283,8 @@ def publish_job_to_cloud(
     job_dir: Path,
     lrc_text: str = "",
     folder_name: str = "",
+    lrc_offset: float = 0.0,
+    published_by: str = "",
 ) -> dict[str, Any]:
     """Encode stems to MP3, upload to Supabase Storage (or Cloudflare R2), and save metadata to Firestore."""
     project_id = _get_env("FIREBASE_PROJECT_ID")
@@ -343,6 +346,8 @@ def publish_job_to_cloud(
         "vocals_url": voc_url,
         "original_url": orig_url,
         "lrc": clean_lrc,
+        "lrc_offset": round(float(lrc_offset or 0.0), 2),
+        "published_by": (published_by or _get_env("CLOUD_PUBLISHER_NAME", "")).strip(),
         "published_at": datetime.now(timezone.utc).isoformat(),
     }
 

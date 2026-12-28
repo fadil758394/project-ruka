@@ -1,0 +1,28 @@
+name: Keep Supabase Free Active
+
+on:
+  schedule:
+    # Ping every 3 days at 06:00 UTC so Supabase Free never auto-pauses after 7 days idle
+    - cron: "0 6 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase Storage/Auth Health
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ]; then
+            echo "SUPABASE_URL secret not set yet — skipping keepalive ping."
+            exit 0
+          fi
+          TARGET="${SUPABASE_URL%/}/auth/v1/health"
+          if [ -n "$SUPABASE_PUBLISHABLE_KEY" ]; then
+            curl -fsS -H "apikey: $SUPABASE_PUBLISHABLE_KEY" "$TARGET" >/dev/null
+          else
+            curl -fsS "$TARGET" >/dev/null
+          fi
+          echo "Supabase keepalive ping OK: $TARGET"

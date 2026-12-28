@@ -4,6 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PROJECT RUKA — Vocal to Instrumental & Karaoke Studio</title>
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="manifest" href="/static/manifest.json" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -211,7 +215,9 @@
                 <div class="vocal-guide-controls">
                   <span class="mono small pill pill-muted" id="vocalGuideScore">Mic: OFF</span>
                   <button class="btn btn-ghost btn-sm" id="btnToggleGuideMic" type="button">🎤 Mic</button>
+                  <button class="btn btn-ghost btn-sm" id="btnToggleGuideMonitor" type="button" title="Aktifkan monitor suara + efek echo ringan (disarankan pakai earphone)">🎧 Echo</button>
                   <button class="btn btn-ghost btn-sm" id="btnToggleGuideTone" type="button">🔔 Guide Tone</button>
+                  <button class="btn btn-secondary btn-sm" id="btnToggleStageMode" type="button" title="Mode Karaoke Layar Penuh / TV">⛶ Stage</button>
                   <button class="btn btn-ghost btn-sm" id="btnToggleVocalGuide" type="button">Hide</button>
                 </div>
               </div>
@@ -238,14 +244,39 @@
                     📄 Load .LRC
                     <input type="file" id="lrcFileInput" accept=".lrc,.txt" hidden />
                   </label>
+                  <button class="btn btn-ghost btn-sm hidden" id="btnRomajiLrc" type="button" title="Tampilkan Romaji di bawah lirik Jepang">あ→A Romaji</button>
+                  <span class="lrc-offset-group hidden" id="lrcOffsetGroup">
+                    <button class="btn btn-ghost btn-sm" id="btnLrcOffsetDown" type="button" title="Majukan/mundurkan lirik -0.5 detik">-0.5s</button>
+                    <span class="mono small muted" id="lrcOffsetLabel">0.0s</span>
+                    <button class="btn btn-ghost btn-sm" id="btnLrcOffsetUp" type="button" title="Geser lirik +0.5 detik">+0.5s</button>
+                  </span>
+                  <button class="btn btn-ghost btn-sm" id="btnEditLrc" type="button" title="Edit atau tempel teks .lrc secara langsung">✏ Edit</button>
                   <button class="btn btn-ghost btn-sm hidden" id="btnDownloadLrc" type="button" title="Download file .lrc">↓ .LRC</button>
                   <button class="btn btn-ghost btn-sm hidden" id="btnClearLyrics" type="button">✕ Clear</button>
                 </div>
               </div>
+              <div class="lrc-editor-wrap hidden" id="lrcEditorWrap">
+                <textarea id="lrcEditorTextarea" rows="7" placeholder="[00:12.00] Tempel atau perbaiki baris lirik .lrc di sini..."></textarea>
+                <div class="lrc-editor-actions">
+                  <button class="btn btn-primary btn-sm" id="btnSaveLrcEdit" type="button">💾 Simpan LRC</button>
+                  <button class="btn btn-ghost btn-sm" id="btnCancelLrcEdit" type="button">Batal</button>
+                </div>
+              </div>
               <div class="lyrics-stage hidden" id="lyricsStage">
                 <div class="lyric-line active" id="lyricCurrent">♪ …</div>
+                <div class="lyric-romaji hidden" id="lyricCurrentRomaji"></div>
                 <div class="lyric-line next" id="lyricNext"></div>
+                <div class="lyric-romaji next hidden" id="lyricNextRomaji"></div>
               </div>
+            </div>
+
+            <!-- Karaoke Queue Bar -->
+            <div class="queue-bar hidden" id="karaokeQueueBar">
+              <div class="queue-bar-head">
+                <span class="badge" id="karaokeQueueCount">Queue (0)</span>
+                <button class="btn btn-ghost btn-sm" id="btnClearQueue" type="button">✕ Clear Queue</button>
+              </div>
+              <div class="queue-list" id="karaokeQueueList"></div>
             </div>
 
             <!-- Waveform & Transport -->
@@ -311,12 +342,19 @@
         <div class="card-head">
           <div>
             <h2>☁ Cloud Karaoke Library</h2>
-            <p class="card-sub" id="cloudLibrarySub">Diproses di GPU lokal → disimpan di Firestore + Cloudflare R2 agar bisa karaoke 24 jam dari Vercel/HP.</p>
+            <p class="card-sub" id="cloudLibrarySub">Diproses di GPU lokal → disimpan di Firestore + Supabase Storage agar bisa karaoke 24 jam dari Vercel/HP.</p>
           </div>
           <div class="library-head-actions">
+            <span class="mono small pill pill-muted" id="cloudQuotaBadge">0 lagu</span>
             <button class="btn btn-ghost btn-sm hidden" id="btnCloudPin" type="button">🔒 Enter PIN</button>
             <button class="btn btn-ghost btn-sm" id="btnRefreshCloud" type="button">↻ Refresh Cloud</button>
           </div>
+        </div>
+        <div class="cloud-filter-bar">
+          <input type="search" id="cloudSearchInput" placeholder="Cari judul lagu, folder, atau pengunggah…" />
+          <select id="cloudFolderFilter">
+            <option value="">Semua Folder</option>
+          </select>
         </div>
         <div id="cloudTracksList" class="jobs-list">
           <p class="muted small">Memuat Cloud Library…</p>

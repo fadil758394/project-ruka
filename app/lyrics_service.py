@@ -154,3 +154,120 @@ def generate_whisper_lrc(
         "device": device,
         "source": "whisper",
     }
+
+_KANA_DIGRAPHS = {
+    "きゃ": "kya", "きゅ": "kyu", "きょ": "kyo",
+    "しゃ": "sha", "しゅ": "shu", "しょ": "sho",
+    "ちゃ": "cha", "ちゅ": "chu", "ちょ": "cho",
+    "にゃ": "nya", "にゅ": "nyu", "にょ": "nyo",
+    "ひゃ": "hya", "ひゅ": "hyu", "ひょ": "hyo",
+    "みゃ": "mya", "みゅ": "myu", "みょ": "myo",
+    "りゃ": "rya", "りゅ": "ryu", "りょ": "ryo",
+    "ぎゃ": "gya", "ぎゅ": "gyu", "ぎょ": "gyo",
+    "じゃ": "ja", "じゅ": "ju", "じょ": "jo",
+    "びゃ": "bya", "びゅ": "byu", "びょ": "byo",
+    "ぴゃ": "pya", "ぴゅ": "pyu", "ぴょ": "pyo",
+    "ふぁ": "fa", "ふぃ": "fi", "ふぇ": "fe", "ふぉ": "fo",
+    "てぃ": "ti", "でぃ": "di", "ヴぁ": "va", "ヴぃ": "vi", "ヴぇ": "ve", "ヴぉ": "vo",
+}
+
+_KANA_SINGLES = {
+    "あ": "a", "い": "i", "う": "u", "え": "e", "お": "o",
+    "か": "ka", "き": "ki", "く": "ku", "け": "ke", "こ": "ko",
+    "さ": "sa", "し": "shi", "す": "su", "せ": "se", "そ": "so",
+    "た": "ta", "ち": "chi", "つ": "tsu", "て": "te", "と": "to",
+    "な": "na", "に": "ni", "ぬ": "nu", "ね": "ne", "の": "no",
+    "は": "ha", "ひ": "hi", "ふ": "fu", "へ": "he", "ほ": "ho",
+    "ま": "ma", "み": "mi", "む": "mu", "め": "me", "も": "mo",
+    "や": "ya", "ゆ": "yu", "よ": "yo",
+    "ら": "ra", "り": "ri", "る": "ru", "れ": "re", "ろ": "ro",
+    "わ": "wa", "を": "o", "ん": "n",
+    "が": "ga", "ぎ": "gi", "ぐ": "gu", "げ": "ge", "ご": "go",
+    "ざ": "za", "じ": "ji", "ず": "zu", "ぜ": "ze", "ぞ": "zo",
+    "だ": "da", "ぢ": "ji", "づ": "zu", "で": "de", "ど": "do",
+    "ば": "ba", "び": "bi", "ぶ": "bu", "べ": "be", "ぼ": "bo",
+    "ぱ": "pa", "ぴ": "pi", "ぷ": "pu", "ぺ": "pe", "ぽ": "po",
+    "ぁ": "a", "ぃ": "i", "ぅ": "u", "ぇ": "e", "ぉ": "o",
+    "ゃ": "ya", "ゅ": "yu", "ょ": "yo", "ヴ": "vu",
+}
+
+
+def _katakana_to_hiragana(text: str) -> str:
+    out = []
+    for ch in text:
+        code = ord(ch)
+        if 0x30A1 <= code <= 0x30F6:
+            out.append(chr(code - 0x60))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _kana_to_romaji(text: str) -> str:
+    hira = _katakana_to_hiragana(text)
+    out: list[str] = []
+    i = 0
+    n = len(hira)
+    while i < n:
+        ch = hira[i]
+        if ch == "っ" and i + 1 < n:
+            nxt = _KANA_DIGRAPHS.get(hira[i + 1 : i + 3]) or _KANA_SINGLES.get(hira[i + 1], "")
+            if nxt and nxt[0].isalpha():
+                out.append(nxt[0])
+            i += 1
+            continue
+        if ch == "ー":
+            if out and out[-1] and out[-1][-1] in "aeiou":
+                out.append(out[-1][-1])
+            i += 1
+            continue
+        pair = hira[i : i + 2]
+        if pair in _KANA_DIGRAPHS:
+            out.append(_KANA_DIGRAPHS[pair])
+            i += 2
+            continue
+        if ch in _KANA_SINGLES:
+            out.append(_KANA_SINGLES[ch])
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+_KAKASI_INSTANCE = None
+
+
+def _get_kakasi():
+    global _KAKASI_INSTANCE
+    if _KAKASI_INSTANCE is None and importlib.util.find_spec("pykakasi") is not None:
+        import pykakasi  # type: ignore
+
+        _KAKASI_INSTANCE = pykakasi.kakasi()
+    return _KAKASI_INSTANCE
+
+
+def romanize_japanese_line(text: str) -> str:
+    """Convert Japanese text (Kanji/Kana) into readable Hepburn Romaji."""
+    clean = (text or "").strip()
+    if not clean:
+        return ""
+    kks = _get_kakasi()
+    if kks is not None:
+        parts = kks.convert(clean)
+        joined = " ".join(
+            (p.get("hepburn") or p.get("orig") or "").strip()
+            for p in parts
+            if (p.get("hepburn") or p.get("orig") or "").strip()
+        )
+        return " ".join(joined.split())
+    return _kana_to_romaji(clean)
+
+
+def romanize_lrc_lines(lines: list[str]) -> dict[str, Any]:
+    """Romanize a list of lyric lines, returning converted lines and engine name."""
+    engine = "pykakasi" if _get_kakasi() is not None else "kana-fallback"
+    return {
+        "engine": engine,
+        "lines": [romanize_japanese_line(line) for line in lines],
+    }

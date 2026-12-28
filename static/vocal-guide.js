@@ -203,6 +203,12 @@
       this.micStream = null;
       this.micCtx = null;
       this.micAnalyser = null;
+      this.micSrc = null;
+      this.micMonitorGain = null;
+      this.micEchoDelay = null;
+      this.micEchoFeedback = null;
+      this.micEchoWet = null;
+      this.monitorEnabled = false;
       this.micBuf = null;
       this.micHistory = []; // { time, midi, hit }
       this.hitFrames = 0;
@@ -321,9 +327,34 @@
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.micCtx = new AudioCtx({ latencyHint: "interactive" });
       const src = this.micCtx.createMediaStreamSource(this.micStream);
+      this.micSrc = src;
       this.micAnalyser = this.micCtx.createAnalyser();
       this.micAnalyser.fftSize = 2048;
       src.connect(this.micAnalyser);
+
+      // Optional Mic Monitor with subtle karaoke echo/reverb (OFF by default; best with headphones)
+      const dryGain = this.micCtx.createGain();
+      const delay = this.micCtx.createDelay(0.5);
+      const feedback = this.micCtx.createGain();
+      const wetGain = this.micCtx.createGain();
+      delay.delayTime.value = 0.14;
+      feedback.gain.value = 0.24;
+      dryGain.gain.value = this.monitorEnabled ? 0.65 : 0.0;
+      wetGain.gain.value = this.monitorEnabled ? 0.28 : 0.0;
+
+      src.connect(dryGain);
+      dryGain.connect(this.micCtx.destination);
+      src.connect(delay);
+      delay.connect(feedback);
+      feedback.connect(delay);
+      delay.connect(wetGain);
+      wetGain.connect(this.micCtx.destination);
+
+      this.micMonitorGain = dryGain;
+      this.micEchoDelay = delay;
+      this.micEchoFeedback = feedback;
+      this.micEchoWet = wetGain;
+
       this.micBuf = new Float32Array(this.micAnalyser.fftSize);
       this.micActive = true;
       return true;
@@ -340,6 +371,38 @@
         this.micCtx = null;
       }
       this.micAnalyser = null;
+      this.micSrc = null;
+      this.micMonitorGain = null;
+      this.micEchoDelay = null;
+      this.micEchoFeedback = null;
+      this.micEchoWet = null;
+    }
+
+    setMonitor(enabled) {
+      this.monitorEnabled = Boolean(enabled);
+      if (this.micCtx && this.micMonitorGain && this.micEchoWet) {
+        const now = this.micCtx.currentTime;
+        this.micMonitorGain.gain.setTargetAtTime(this.monitorEnabled ? 0.65 : 0.0, now, 0.02);
+        this.micEchoWet.gain.setTargetAtTime(this.monitorEnabled ? 0.28 : 0.0, now, 0.02);
+      }
+      return this.monitorEnabled;
+    }
+
+    getScoreSummary() {
+      const total = this.totalGuideFrames || 0;
+      const hit = this.hitFrames || 0;
+      const pct = total > 0 ? Math.round((hit / total) * 100) : 0;
+      let grade = "C";
+      if (pct >= 90) grade = "S";
+      else if (pct >= 75) grade = "A";
+      else if (pct >= 60) grade = "B";
+      return {
+        active: this.micActive && total >= 10,
+        pct,
+        grade,
+        hitFrames: hit,
+        totalFrames: total,
+      };
     }
 
     setGuideTone(enabled) {

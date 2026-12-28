@@ -1,0 +1,17 @@
+{
+  "name": "PROJECT RUKA — Karaoke Studio",
+  "short_name": "PROJECT RUKA",
+  "description": "AI Vocal-to-Instrumental & 24/7 Cloud Karaoke Studio",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
