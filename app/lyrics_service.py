@@ -5,6 +5,9 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import numpy as np
+import soundfile as sf
+from scipy import signal
 
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
 LRCLIB_USER_AGENT = "PROJECT-RUKA/1.2 (https://github.com/fadil758394/project-ruka)"
@@ -21,6 +24,16 @@ def format_lrc_timestamp(seconds: float) -> str:
     mins = int(sec // 60)
     rem = sec - mins * 60
     return f"[{mins:02d}:{rem:05.2f}]"
+
+
+def _load_mono_16k(audio_path: Path) -> np.ndarray:
+    """Decode WAV/audio into 16 kHz mono float32 numpy array (bypasses PyAV metadata_errors bug)."""
+    data, in_sr = sf.read(str(audio_path), dtype="float32", always_2d=True)
+    mono = data.mean(axis=1).astype(np.float32)
+    if in_sr != 16000:
+        gcd = int(np.gcd(in_sr, 16000))
+        mono = signal.resample_poly(mono, 16000 // gcd, in_sr // gcd).astype(np.float32)
+    return np.ascontiguousarray(mono, dtype=np.float32)
 
 
 def search_lrclib(query: str, duration_sec: float | None = None) -> dict[str, Any]:
@@ -59,7 +72,6 @@ def search_lrclib(query: str, duration_sec: float | None = None) -> dict[str, An
         )
 
     def _score(entry: dict[str, Any]) -> tuple[int, float]:
-        # Prefer synced LRC lyrics first, then closest duration match
         has_synced = 0 if entry.get("syncedLyrics") else 1
         dur = entry.get("duration")
         if duration_sec is not None and isinstance(dur, (int, float)):
@@ -92,6 +104,7 @@ def generate_whisper_lrc(
         model_size = "small"
 
     clean_lang = (language or "").strip().lower() or None
+    audio_16k = _load_mono_16k(audio_path)
 
     device = "cpu"
     compute_type = "int8"
@@ -111,7 +124,7 @@ def generate_whisper_lrc(
     model = WhisperModel(model_size, device=device, compute_type=compute_type)
     try:
         segments, info = model.transcribe(
-            str(audio_path),
+            audio_16k,
             language=clean_lang,
             vad_filter=True,
             beam_size=5,
