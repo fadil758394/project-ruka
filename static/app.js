@@ -451,7 +451,7 @@
               ${
                 j.status === "completed"
                   ? `${
-                      healthState.deployment?.can_edit_api_key !== false
+                      (healthState.deployment?.can_publish_cloud ?? (healthState.deployment?.can_edit_api_key !== false))
                         ? `<button class="btn btn-ghost btn-sm" data-publish-job="${escapeHtml(j.id)}" title="Upload MP3 stems & lirik ke Cloud Library">☁ Publish</button>`
                         : ""
                     }<a class="btn btn-secondary btn-sm" href="${escapeHtml(apiUrl(`/api/jobs/${j.id}/stems/instrumental?format=wav&download=true`))}" download="${escapeHtml(j.title)}_instrumental.wav" title="Download Instrumental WAV">↓ WAV</a>
@@ -519,17 +519,27 @@
         btn.textContent = "Uploading…";
         toast(`Encoding MP3 & publishing "${job.title}" ke Cloud Library…`);
         try {
-          const pubHeaders = { "Content-Type": "application/json" };
-          const pin = getCloudPin();
-          if (pin) pubHeaders["X-Ruka-Pin"] = pin;
-          const r = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(id)}/publish`), {
-            method: "POST",
-            headers: pubHeaders,
-            body: JSON.stringify({
-              lrc: savedLrc,
-              folder_name: folderObj ? folderObj.name : "",
-            }),
-          });
+          const doPublish = async () => {
+            const pubHeaders = { "Content-Type": "application/json" };
+            const pin = getCloudPin();
+            if (pin) pubHeaders["X-Ruka-Pin"] = pin;
+            return fetch(apiUrl(`/api/jobs/${encodeURIComponent(id)}/publish`), {
+              method: "POST",
+              headers: pubHeaders,
+              body: JSON.stringify({
+                lrc: savedLrc,
+                folder_name: folderObj ? folderObj.name : "",
+              }),
+            });
+          };
+          let r = await doPublish();
+          if (r.status === 401) {
+            const entered = window.prompt("Masukkan PIN Cloud Library untuk Publish:");
+            if (entered) {
+              try { localStorage.setItem("ruka_cloud_pin", entered.trim()); } catch (_) {}
+              r = await doPublish();
+            }
+          }
           const data = await r.json();
           if (!r.ok) throw new Error(data.detail || "Publish gagal");
           toast(`Published "${job.title}" ke Cloud Library!`, "success");
@@ -1974,7 +1984,7 @@
       container.innerHTML = `<p class="muted small">Belum ada lagu di Cloud Library. Proses lagu di laptop lalu klik <strong>☁ Publish</strong>.</p>`;
       return;
     }
-    const canDelete = healthState.deployment?.can_edit_api_key !== false;
+    const canDelete = (healthState.deployment?.can_publish_cloud ?? (healthState.deployment?.can_edit_api_key !== false));
     container.innerHTML = cloudTracks
       .map(
         (t, idx) => `

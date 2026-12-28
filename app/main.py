@@ -134,6 +134,7 @@ def health(request: Request) -> dict[str, Any]:
             "is_vercel": IS_VERCEL,
             "studio_upload_enabled": not IS_VERCEL,
             "can_edit_api_key": _is_local_request(request),
+            "can_publish_cloud": not IS_VERCEL,
             "max_upload_mb": MAX_UPLOAD_MB,
         },
     }
@@ -507,24 +508,27 @@ def api_list_cloud_tracks(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=f"Failed to load Cloud Library: {exc}") from exc
 
 
-@app.post("/api/jobs/{job_id}/publish")
-def api_publish_job(job_id: str, body: PublishCloudBody, request: Request) -> dict[str, Any]:
+def _authorize_cloud_write(request: Request, action: str) -> None:
     if IS_VERCEL:
         raise HTTPException(
             status_code=403,
-            detail="Publishing cannot run on Vercel directly. Open http://127.0.0.1:8000 on your laptop or connect your local GPU via 🔌 Backend.",
+            detail=f"{action} cannot run on Vercel directly. Open http://127.0.0.1:8000 on your laptop or connect your local GPU via 🔌 Backend.",
         )
-    if not _is_local_request(request):
-        host = request.client.host if request.client else "unknown"
-        raise HTTPException(
-            status_code=403,
-            detail=f"Publishing to Cloud Library is restricted to localhost/LAN (client: {host}).",
-        )
-    if _is_proxied_request(request):
-        expected = get_cloud_access_pin()
+    if _is_local_request(request) and not _is_proxied_request(request):
+        return
+    expected = get_cloud_access_pin()
+    if expected:
         provided = (request.headers.get("x-ruka-pin") or "").strip()
-        if expected and provided != expected:
-            raise HTTPException(status_code=401, detail="Cloud Library PIN required for remote publish.")
+        if provided != expected:
+            raise HTTPException(
+                status_code=401,
+                detail=f"Cloud Library PIN required for remote {action.lower()}.",
+            )
+
+
+@app.post("/api/jobs/{job_id}/publish")
+def api_publish_job(job_id: str, body: PublishCloudBody, request: Request) -> dict[str, Any]:
+    _authorize_cloud_write(request, "Publishing")
 
     job = get_job(job_id)
     if not job:
@@ -553,22 +557,7 @@ def api_publish_job(job_id: str, body: PublishCloudBody, request: Request) -> di
 
 @app.delete("/api/cloud/tracks/{track_id}")
 def api_delete_cloud_track(track_id: str, request: Request) -> dict[str, Any]:
-    if IS_VERCEL:
-        raise HTTPException(
-            status_code=403,
-            detail="Deleting from Cloud Library cannot run on Vercel directly. Connect your local GPU via 🔌 Backend.",
-        )
-    if not _is_local_request(request):
-        host = request.client.host if request.client else "unknown"
-        raise HTTPException(
-            status_code=403,
-            detail=f"Deleting from Cloud Library is restricted to localhost/LAN (client: {host}).",
-        )
-    if _is_proxied_request(request):
-        expected = get_cloud_access_pin()
-        provided = (request.headers.get("x-ruka-pin") or "").strip()
-        if expected and provided != expected:
-            raise HTTPException(status_code=401, detail="Cloud Library PIN required for remote delete.")
+    _authorize_cloud_write(request, "Deleting")
     try:
         delete_cloud_track(track_id)
         return {"deleted": True, "id": track_id}

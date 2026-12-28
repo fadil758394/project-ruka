@@ -154,3 +154,23 @@ def test_local_host_accepts_ipv4_mapped_ipv6_and_lan():
     assert main_mod._is_local_host("::ffff:127.0.0.1") is True
     assert main_mod._is_local_host("192.168.1.25") is True
     assert main_mod._is_local_host("8.8.8.8") is False
+
+
+def test_remote_publish_allows_pin_and_rejects_wrong_pin(monkeypatch):
+    monkeypatch.setattr(main_mod, "IS_VERCEL", False)
+    monkeypatch.setattr(main_mod, "get_cloud_access_pin", lambda: "4321")
+    # Simulate proxied remote request (e.g. Cloudflare Tunnel / public IPv6)
+    res_no_pin = client.post(
+        "/api/jobs/nonexistent/publish",
+        json={},
+        headers={"X-Forwarded-For": "2404:8000:1096:2247::1"},
+    )
+    assert res_no_pin.status_code == 401
+
+    res_with_pin = client.post(
+        "/api/jobs/nonexistent/publish",
+        json={},
+        headers={"X-Forwarded-For": "2404:8000:1096:2247::1", "X-Ruka-Pin": "4321"},
+    )
+    # Passes auth guard and reaches job lookup (404)
+    assert res_with_pin.status_code == 404
