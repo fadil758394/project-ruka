@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import uuid
 from datetime import datetime, timezone
@@ -24,6 +25,7 @@ _JOBS_LOCK = threading.Lock()
 _JOBS: dict[str, dict[str, Any]] = {}
 _PLAYLISTS_LOCK = threading.Lock()
 _PLAYLISTS: dict[str, dict[str, Any]] = {}
+_SEPARATION_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ruka-sep")
 
 
 def _now_iso() -> str:
@@ -499,6 +501,10 @@ def run_demucs_separation(
     sources = (sources.cpu() * ref_std) + ref_mean
     source_names = list(model.sources)
 
+    del model, wav_norm
+    if device == "cuda" and torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
     if progress_cb:
         progress_cb(94, "Writing stem WAV files...")
 
@@ -578,11 +584,15 @@ def start_separation_job(
     }
 
     with _JOBS_LOCK:
+        active_count = sum(
+            1 for j in _JOBS.values() if j.get("status") in {"queued", "processing"}
+        )
+        if active_count > 0:
+            job["message"] = f"Queued (position #{active_count + 1})..."
         _JOBS[job_id] = job
     _save_jobs_index()
 
-    thread = threading.Thread(target=_execute_job, args=(job_id,), daemon=True)
-    thread.start()
+    _SEPARATION_EXECUTOR.submit(_execute_job, job_id)
     return dict(job)
 
 

@@ -64,11 +64,8 @@
    * Analyze an AudioBuffer into merged horizontal pitch bars:
    * { bars: [{ start, end, midi }], minMidi, maxMidi }
    */
-  function extractVocalPitchContour(audioBuffer) {
-    if (!audioBuffer) return { bars: [], minMidi: 48, maxMidi: 72 };
-    const sr = audioBuffer.sampleRate;
-    const ch0 = audioBuffer.getChannelData(0);
-    const ch1 = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : null;
+  function extractVocalPitchContourFromMono(mono, sr) {
+    if (!mono || !mono.length) return { bars: [], minMidi: 48, maxMidi: 72 };
 
     const hopSec = 0.04; // 25 fps analysis
     const hopSamples = Math.max(256, Math.floor(sr * hopSec));
@@ -76,9 +73,9 @@
     const frameBuf = new Float32Array(winSamples);
 
     const rawMidi = [];
-    for (let pos = 0; pos + winSamples <= ch0.length; pos += hopSamples) {
+    for (let pos = 0; pos + winSamples <= mono.length; pos += hopSamples) {
       for (let i = 0; i < winSamples; i++) {
-        frameBuf[i] = ch1 ? 0.5 * (ch0[pos + i] + ch1[pos + i]) : ch0[pos + i];
+        frameBuf[i] = mono[pos + i];
       }
       const hz = detectPitchHz(frameBuf, sr);
       if (hz > 0) {
@@ -151,6 +148,41 @@
     return { bars, minMidi, maxMidi };
   }
 
+  function extractVocalPitchContour(audioBuffer) {
+    if (!audioBuffer) return { bars: [], minMidi: 48, maxMidi: 72 };
+    const ch0 = audioBuffer.getChannelData(0);
+    const ch1 = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : null;
+    const mono = new Float32Array(ch0.length);
+    if (ch1) {
+      for (let i = 0; i < ch0.length; i++) mono[i] = 0.5 * (ch0[i] + ch1[i]);
+    } else {
+      mono.set(ch0);
+    }
+    return extractVocalPitchContourFromMono(mono, audioBuffer.sampleRate);
+  }
+
+  function createPitchWorker() {
+    if (typeof Worker === "undefined" || typeof Blob === "undefined") return null;
+    try {
+      const workerCode = [
+        detectPitchHz.toString(),
+        extractVocalPitchContourFromMono.toString(),
+        "self.onmessage = function(e) {",
+        "  const { mono, sr, token } = e.data;",
+        "  const result = extractVocalPitchContourFromMono(mono, sr);",
+        "  self.postMessage({ token, result });",
+        "};",
+      ].join("\n");
+      const blob = new Blob([workerCode], { type: "application/javascript" });
+      const url = URL.createObjectURL(blob);
+      const worker = new Worker(url);
+      worker._blobUrl = url;
+      return worker;
+    } catch (_) {
+      return null;
+    }
+  }
+
   class JapaneseVocalGuide {
     constructor(canvas, statusEl, scoreEl) {
       this.canvas = canvas;
@@ -162,6 +194,9 @@
       this.maxMidi = 72;
       this.currentTime = 0;
       this.isPlaying = false;
+      this.playbackRate = 1.0;
+      this._worker = null;
+      this._loadToken = 0;
 
       // Optional Mic Pitch Overlay
       this.micActive = false;
@@ -180,16 +215,30 @@
       this.toneGain = null;
     }
 
-    loadFromBuffer(audioBuffer) {
-      const contour = extractVocalPitchContour(audioBuffer);
-      this.bars = contour.bars;
-      this.minMidi = contour.minMidi;
-      this.maxMidi = contour.maxMidi;
-      this.micHistory = [];
-      this.hitFrames = 0;
-      this.totalGuideFrames = 0;
-      this.updateScoreUI();
-      this.render(0, false);
+    _terminateWorker() {
+      if (this._worker) {
+        try { this._worker.terminate(); } catch (_) {}
+        if (this._worker._blobUrl) {
+          try { URL.revokeObjectURL(this._worker._blobUrl); } catch (_) {}
+        }
+        this._worker = null;
+      }
+    }
+
+    setPlaybackRate(rate) {
+      const r = Number(rate);
+      this.playbackRate = Number.isFinite(r) && r > 0 ? r : 1.0;
+    }
+
+    _getPitchShiftSemitones() {
+      return this.playbackRate === 1.0 ? 0 : 12 * Math.log2(this.playbackRate);
+    }
+
+    _applyContour(contour) {
+      this.bars = contour.bars || [];
+      this.minMidi = contour.minMidi ?? 48;
+      this.maxMidi = contour.maxMidi ?? 72;
+      this.render(this.currentTime, this.isPlaying);
       if (this.statusEl) {
         this.statusEl.textContent = this.bars.length
           ? `${this.bars.length} vocal notes · Range ${midiToNoteName(this.minMidi + 2)}–${midiToNoteName(this.maxMidi - 2)}`
@@ -197,7 +246,55 @@
       }
     }
 
+    loadFromBuffer(audioBuffer) {
+      this._terminateWorker();
+      const token = ++this._loadToken;
+      this.bars = [];
+      this.micHistory = [];
+      this.hitFrames = 0;
+      this.totalGuideFrames = 0;
+      this.updateScoreUI();
+      this.render(0, false);
+
+      if (!audioBuffer) {
+        if (this.statusEl) this.statusEl.textContent = "No vocal melody detected";
+        return;
+      }
+
+      const worker = createPitchWorker();
+      if (!worker) {
+        this._applyContour(extractVocalPitchContour(audioBuffer));
+        return;
+      }
+
+      if (this.statusEl) this.statusEl.textContent = "Analyzing vocal melody…";
+      this._worker = worker;
+
+      const ch0 = audioBuffer.getChannelData(0);
+      const ch1 = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : null;
+      const mono = new Float32Array(ch0.length);
+      if (ch1) {
+        for (let i = 0; i < ch0.length; i++) mono[i] = 0.5 * (ch0[i] + ch1[i]);
+      } else {
+        mono.set(ch0);
+      }
+
+      worker.onmessage = (e) => {
+        if (!e.data || e.data.token !== this._loadToken) return;
+        this._terminateWorker();
+        this._applyContour(e.data.result);
+      };
+      worker.onerror = () => {
+        if (token !== this._loadToken) return;
+        this._terminateWorker();
+        this._applyContour(extractVocalPitchContour(audioBuffer));
+      };
+      worker.postMessage({ mono, sr: audioBuffer.sampleRate, token }, [mono.buffer]);
+    }
+
     clear() {
+      this._terminateWorker();
+      this._loadToken += 1;
       this.bars = [];
       this.micHistory = [];
       this.hitFrames = 0;
@@ -276,7 +373,7 @@
       }
       if (this.toneCtx.state === "suspended") this.toneCtx.resume();
       const now = this.toneCtx.currentTime;
-      this.toneOsc.frequency.setTargetAtTime(midiToFreq(activeBar.midi), now, 0.025);
+      this.toneOsc.frequency.setTargetAtTime(midiToFreq(activeBar.midi + this._getPitchShiftSemitones()), now, 0.025);
       this.toneGain.gain.setTargetAtTime(0.055, now, 0.025);
     }
 
@@ -315,10 +412,13 @@
       const pastSec = 1.4;
       const futureSec = 4.6;
       const pxPerSec = (w - leftPad) / (pastSec + futureSec);
-      const midiSpan = Math.max(12, this.maxMidi - this.minMidi);
+      const pitchShift = this._getPitchShiftSemitones();
+      const viewMinMidi = this.minMidi + pitchShift;
+      const viewMaxMidi = this.maxMidi + pitchShift;
+      const midiSpan = Math.max(12, viewMaxMidi - viewMinMidi);
 
       const midiToY = (midi) => {
-        const norm = (midi - this.minMidi) / midiSpan;
+        const norm = (midi - viewMinMidi) / midiSpan;
         return h - 14 - norm * (h - 28);
       };
 
@@ -326,7 +426,7 @@
       g.font = "10px ui-monospace, Consolas, monospace";
       g.textAlign = "right";
       g.textBaseline = "middle";
-      for (let m = Math.ceil(this.minMidi); m <= Math.floor(this.maxMidi); m++) {
+      for (let m = Math.ceil(viewMinMidi); m <= Math.floor(viewMaxMidi); m++) {
         const isC = ((m % 12) + 12) % 12 === 0;
         const isF = ((m % 12) + 12) % 12 === 5;
         if (!isC && !isF && m % 3 !== 0) continue;
@@ -354,7 +454,7 @@
         const x1 = playheadX + (bar.start - currentTimeSec) * pxPerSec;
         const x2 = playheadX + (bar.end - currentTimeSec) * pxPerSec;
         const barW = Math.max(4, x2 - x1);
-        const y = midiToY(bar.midi);
+        const y = midiToY(bar.midi + pitchShift);
         const barH = 9;
 
         const isHitNow = currentTimeSec >= bar.start && currentTimeSec <= bar.end;
@@ -389,10 +489,10 @@
         if (hz > 0) {
           liveMidi = 69 + 12 * Math.log2(hz / 440);
           // Octave-fold into song range if singing an octave apart
-          while (liveMidi < this.minMidi - 2 && liveMidi + 12 <= this.maxMidi + 2) liveMidi += 12;
-          while (liveMidi > this.maxMidi + 2 && liveMidi - 12 >= this.minMidi - 2) liveMidi -= 12;
+          while (liveMidi < viewMinMidi - 2 && liveMidi + 12 <= viewMaxMidi + 2) liveMidi += 12;
+          while (liveMidi > viewMaxMidi + 2 && liveMidi - 12 >= viewMinMidi - 2) liveMidi -= 12;
 
-          const hit = activeBar ? Math.abs(liveMidi - activeBar.midi) <= 1.35 : false;
+          const hit = activeBar ? Math.abs(liveMidi - (activeBar.midi + pitchShift)) <= 1.35 : false;
           if (isPlaying && activeBar) {
             this.totalGuideFrames += 1;
             if (hit) this.hitFrames += 1;
@@ -450,7 +550,7 @@
         g.fillStyle = "#fde68a";
         g.font = "bold 11px ui-monospace, Consolas, monospace";
         g.textAlign = "center";
-        g.fillText(`♪ ${midiToNoteName(activeBar.midi)}`, w - 43, 19);
+        g.fillText(`♪ ${midiToNoteName(activeBar.midi + pitchShift)}`, w - 43, 19);
       }
     }
   }

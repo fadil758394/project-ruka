@@ -29,6 +29,9 @@
 
   // ---------- Tabs ----------
   function switchTab(name) {
+    if (name !== "studio" && typeof vocalGuide !== "undefined" && vocalGuide) {
+      vocalGuide.stopGuideTone();
+    }
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const active = btn.dataset.tab === name;
       btn.classList.toggle("active", active);
@@ -548,6 +551,7 @@
     mixer.sources = {};
     mixer.playing = false;
     cancelAnimationFrame(mixer.rafId);
+    if (typeof vocalGuide !== "undefined" && vocalGuide) vocalGuide.stopGuideTone();
     $("btnMixerPlay").textContent = "▶";
   }
 
@@ -566,6 +570,7 @@
       vocalGuideVisible = !vocalGuideVisible;
       $("vocalGuideCanvas").classList.toggle("hidden", !vocalGuideVisible);
       $("btnToggleVocalGuide").textContent = vocalGuideVisible ? "Hide" : "Show";
+      if (!vocalGuideVisible && vocalGuide) vocalGuide.stopGuideTone();
     });
   }
 
@@ -898,6 +903,7 @@
     $("mixerTime").textContent = `0:00 / ${fmtTime(mixer.duration)}`;
 
     if (vocalGuide) {
+      vocalGuide.setPlaybackRate(mixer.speed);
       const guideBuf = mixer.buffers.vocals || mixer.buffers.original || mixer.buffers.instrumental;
       vocalGuide.loadFromBuffer(guideBuf);
     }
@@ -939,12 +945,14 @@
 
   $("mixerSpeed").addEventListener("change", (e) => {
     const newSpeed = Number(e.target.value);
+    if (vocalGuide) vocalGuide.setPlaybackRate(newSpeed);
     if (mixer.playing) {
       mixer.offset = getCurrentPlaybackTime();
       mixer.speed = newSpeed;
       startMixerPlayback(mixer.offset);
     } else {
       mixer.speed = newSpeed;
+      updateMixerUIFrame();
     }
   });
 
@@ -1014,11 +1022,13 @@
 
     toast("Rendering custom mix…");
     const sr = activeStems[0][1].sampleRate;
-    const frames = Math.ceil(mixer.duration * sr);
+    const speed = mixer.speed || 1.0;
+    const frames = Math.max(1, Math.ceil((mixer.duration / speed) * sr));
     const offCtx = new OfflineAudioContext(2, frames, sr);
     activeStems.forEach(([name, buf]) => {
       const src = offCtx.createBufferSource();
       src.buffer = buf;
+      src.playbackRate.value = speed;
       const g = offCtx.createGain();
       g.gain.value = mixer.volumes[name] ?? 1.0;
       src.connect(g);
@@ -1027,6 +1037,22 @@
     });
 
     const rendered = await offCtx.startRendering();
+    // Prevent clipping when multiple stems or >100% gains are summed
+    let peak = 0;
+    for (let c = 0; c < rendered.numberOfChannels; c++) {
+      const ch = rendered.getChannelData(c);
+      for (let i = 0; i < ch.length; i++) {
+        const a = Math.abs(ch[i]);
+        if (a > peak) peak = a;
+      }
+    }
+    if (peak > 0.96) {
+      const scale = 0.96 / peak;
+      for (let c = 0; c < rendered.numberOfChannels; c++) {
+        const ch = rendered.getChannelData(c);
+        for (let i = 0; i < ch.length; i++) ch[i] *= scale;
+      }
+    }
     const blob = encodeWav16(rendered);
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1144,10 +1170,13 @@
     liveReducer.startVisualizer($("liveCanvas"), $("liveDbMeter"));
   });
 
+  let liveLocalObjectUrl = null;
   $("liveLocalFile").addEventListener("change", (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (liveLocalObjectUrl) URL.revokeObjectURL(liveLocalObjectUrl);
     const url = URL.createObjectURL(file);
+    liveLocalObjectUrl = url;
     const audioEl = $("liveLocalAudio");
     audioEl.src = url;
     $("liveLocalName").textContent = file.name;
@@ -1339,6 +1368,18 @@
       $("ytResults").innerHTML = `<div class="empty-state compact"><p>${escapeHtml(err.message)}</p></div>`;
       toast(err.message, "error");
     }
+  });
+
+  // Guard MP3 download links when ffmpeg is unavailable
+  ["synthDownloadMp3", "btnDownloadInstMp3"].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener("click", (e) => {
+      if (healthState.ai && healthState.ai.ffmpeg_available === false) {
+        e.preventDefault();
+        toast("MP3 export membutuhkan ffmpeg. Silakan download format WAV.", "error");
+      }
+    });
   });
 
   // ---------- Boot ----------

@@ -227,8 +227,11 @@ def api_get_stem(
     if not stem_file:
         raise HTTPException(status_code=404, detail=f"Stem '{stem_name}' not available")
 
-    job_dir = JOBS_DIR / job_id
-    wav_path = job_dir / stem_file
+    jobs_root = JOBS_DIR.resolve()
+    job_dir = (JOBS_DIR / job_id).resolve()
+    wav_path = (job_dir / stem_file).resolve()
+    if not wav_path.is_relative_to(jobs_root):
+        raise HTTPException(status_code=400, detail="Invalid stem path")
     if not wav_path.exists():
         raise HTTPException(status_code=404, detail="Stem file missing on disk")
 
