@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from fastapi.testclient import TestClient
+
+import app.main as main_mod
+from app.separator import _SEPARATION_EXECUTOR, run_fast_dsp_separation
+
+client = TestClient(main_mod.app)
+
+
+def test_health_endpoint():
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "ok"
+    assert "ai" in body and "youtube" in body and "deployment" in body
+    assert body["deployment"]["studio_upload_enabled"] is True
+
+
+def test_single_worker_separation_executor():
+    assert _SEPARATION_EXECUTOR._max_workers == 1
+
+
+def test_playlist_crud_lifecycle():
+    create_res = client.post("/api/playlists", json={"name": "J-Pop Test"})
+    assert create_res.status_code == 200
+    pid = create_res.json()["playlist"]["id"]
+
+    rename_res = client.patch(f"/api/playlists/{pid}", json={"name": "Anisong Test"})
+    assert rename_res.status_code == 200
+    assert rename_res.json()["playlist"]["name"] == "Anisong Test"
+
+    del_res = client.delete(f"/api/playlists/{pid}")
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] is True
+
+
+def test_fast_dsp_separation_generates_stereo_stems(tmp_path: Path):
+    sr = 44100
+    t = np.linspace(0.0, 0.5, int(sr * 0.5), endpoint=False, dtype=np.float32)
+    center_vocal = 0.4 * np.sin(2.0 * np.pi * 440.0 * t)
+    side_inst = 0.3 * np.sin(2.0 * np.pi * 880.0 * t)
+    audio = np.stack([center_vocal + side_inst, center_vocal - side_inst], axis=1).astype(np.float32)
+
+    stems = run_fast_dsp_separation(audio, sr, tmp_path, strength=0.9)
+    assert set(stems.keys()) == {"instrumental", "vocals"}
+
+    for fname in stems.values():
+        out_path = tmp_path / fname
+        assert out_path.exists()
+        data, out_sr = sf.read(str(out_path), always_2d=True)
+        assert out_sr == sr
+        assert data.shape[1] == 2
+        assert np.max(np.abs(data)) <= 1.0
+
+
+def test_vercel_mode_blocks_upload_and_api_key_mutation(monkeypatch):
+    monkeypatch.setattr(main_mod, "IS_VERCEL", True)
+
+    sep_res = client.post(
+        "/api/separate",
+        files={"file": ("test.wav", b"RIFF0000WAVE", "audio/wav")},
+    )
+    assert sep_res.status_code == 501
+
+    key_res = client.post("/api/youtube/settings", json={"api_key": "fake-key"})
+    assert key_res.status_code == 403
