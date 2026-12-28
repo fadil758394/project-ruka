@@ -1,0 +1,1350 @@
+(() => {
+  "use strict";
+
+  // ---------- Helpers ----------
+  const $ = (id) => document.getElementById(id);
+  const fmtTime = (sec) => {
+    if (!Number.isFinite(sec) || sec < 0) return "0:00";
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${String(s).padStart(2, "0")}`;
+  };
+
+  let toastTimer = null;
+  function toast(message, type = "") {
+    const el = $("toast");
+    el.textContent = message;
+    el.className = `toast ${type}`;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 4200);
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // ---------- Tabs ----------
+  function switchTab(name) {
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      const active = btn.dataset.tab === name;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    document.querySelectorAll(".tab-panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.id === `panel-${name}`);
+    });
+  }
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  // ---------- State ----------
+  let healthState = { ai: { demucs_available: false }, youtube: { mode: "unconfigured" } };
+  let selectedFile = null;
+  let activePollTimer = null;
+  let currentJob = null;
+  let allJobs = [];
+  let playlists = [];
+  let activeFolderFilter = "__all__"; // "__all__", "__unsorted__", or playlist id
+  let playbackQueue = []; // array of completed job objects in current folder queue
+
+  // Multi-track Audio Mixer State
+  const mixer = {
+    ctx: null,
+    buffers: {},   // stemName -> AudioBuffer
+    gains: {},     // stemName -> GainNode
+    sources: {},   // stemName -> AudioBufferSourceNode
+    volumes: {},   // stemName -> 0..1.5
+    muted: {},     // stemName -> bool
+    solo: {},      // stemName -> bool
+    playing: false,
+    startedAt: 0,
+    offset: 0,
+    duration: 0,
+    speed: 1.0,
+    rafId: null,
+  };
+
+  const STEM_COLORS = {
+    instrumental: "#38bdf8",
+    vocals: "#f472b6",
+    drums: "#fbbf24",
+    bass: "#34d399",
+    other: "#a78bfa",
+    original: "#94a3b8",
+  };
+
+  // ---------- Health Check ----------
+  let appliedDefaultEngine = false;
+  async function loadHealth() {
+    try {
+      const res = await fetch("/api/health");
+      const data = await res.json();
+      healthState = data;
+
+      const aiPill = $("pillAi");
+      if (data.ai && data.ai.demucs_available) {
+        aiPill.textContent = data.ai.cuda_available
+          ? `AI: Demucs (${data.ai.gpu_name || "CUDA"})`
+          : "AI: Demucs (CPU)";
+        aiPill.className = "pill pill-ok";
+        // Zero-work best-quality default: switch to AI Demucs once detected
+        if (!appliedDefaultEngine) {
+          appliedDefaultEngine = true;
+          $("engineSelect").value = "demucs";
+          $("modelSelect").value = data.ai.cuda_available ? "htdemucs_ft" : "htdemucs";
+        }
+      } else {
+        aiPill.textContent = "AI: Not Installed";
+        aiPill.className = "pill pill-warn";
+      }
+
+      const ytPill = $("pillYt");
+      const mode = data.youtube?.mode;
+      if (mode === "youtube_data_api_v3") {
+        ytPill.textContent = "YT Hub: API v3";
+        ytPill.className = "pill pill-ok";
+      } else if (mode === "ytmusicapi") {
+        ytPill.textContent = "YT Hub: Metadata";
+        ytPill.className = "pill pill-live";
+      } else {
+        ytPill.textContent = "YT Hub: Setup Needed";
+        ytPill.className = "pill pill-warn";
+      }
+
+      updateEngineUI();
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  // ---------- Studio Upload & Engine Controls ----------
+  function updateEngineUI() {
+    const engine = $("engineSelect").value;
+    const isDemucs = engine === "demucs";
+    $("dspOptions").classList.toggle("hidden", isDemucs);
+    $("modelField").classList.toggle("hidden", !isDemucs);
+
+    const demucsReady = Boolean(healthState.ai?.demucs_available);
+    $("demucsNotice").classList.toggle("hidden", !isDemucs || demucsReady);
+
+    const modeSelect = $("modeSelect");
+    const fourOpt = modeSelect.querySelector('option[value="4stems"]');
+    if (fourOpt) {
+      fourOpt.disabled = !isDemucs;
+      if (!isDemucs && modeSelect.value === "4stems") modeSelect.value = "2stems";
+    }
+
+    $("btnStartSeparate").disabled = !selectedFile || (isDemucs && !demucsReady);
+  }
+
+  $("engineSelect").addEventListener("change", updateEngineUI);
+  $("dspStrength").addEventListener("input", (e) => {
+    $("dspStrengthVal").textContent = `${e.target.value}%`;
+  });
+  $("dspLowCut").addEventListener("input", (e) => {
+    $("dspLowCutVal").textContent = `${e.target.value} Hz`;
+  });
+  $("dspHighCut").addEventListener("input", (e) => {
+    $("dspHighCutVal").textContent = `${e.target.value} Hz`;
+  });
+
+  function setSelectedFile(file) {
+    selectedFile = file;
+    $("dropzoneTitle").textContent = file
+      ? `${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB)`
+      : "Drop a song here or click to browse";
+    updateEngineUI();
+  }
+
+  $("audioFileInput").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) setSelectedFile(file);
+  });
+
+  const dropzone = $("dropzone");
+  ["dragenter", "dragover"].forEach((ev) =>
+    dropzone.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    })
+  );
+  ["dragleave", "drop"].forEach((ev) =>
+    dropzone.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+    })
+  );
+  dropzone.addEventListener("drop", (e) => {
+    const file = e.dataTransfer?.files?.[0];
+    if (file) setSelectedFile(file);
+  });
+
+  // Start Separation Job
+  $("btnStartSeparate").addEventListener("click", async () => {
+    if (!selectedFile) return;
+
+    const fd = new FormData();
+    fd.append("file", selectedFile);
+    fd.append("engine", $("engineSelect").value);
+    fd.append("mode", $("modeSelect").value);
+    fd.append("model_name", $("modelSelect").value);
+    fd.append("strength", String(Number($("dspStrength").value) / 100));
+    fd.append("low_cut_hz", $("dspLowCut").value);
+    fd.append("high_cut_hz", $("dspHighCut").value);
+    fd.append("folder_id", $("uploadFolderSelect").value || "");
+
+    $("btnStartSeparate").disabled = true;
+    $("synthesisDirectDownload").classList.add("hidden");
+    $("jobProgressWrap").classList.remove("hidden");
+    $("jobProgressText").textContent = "Uploading audio…";
+    $("jobProgressPct").textContent = "2%";
+    $("jobProgressFill").style.width = "2%";
+
+    try {
+      const res = await fetch("/api/separate", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Upload failed");
+
+      toast("Separation started!", "success");
+      pollJob(data.id);
+      loadJobs();
+    } catch (err) {
+      toast(err.message, "error");
+      $("jobProgressWrap").classList.add("hidden");
+      updateEngineUI();
+    }
+  });
+
+  function pollJob(jobId) {
+    clearInterval(activePollTimer);
+    activePollTimer = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/jobs/${jobId}`);
+        if (!res.ok) return;
+        const job = await res.json();
+
+        $("jobProgressText").textContent = job.message || job.status;
+        $("jobProgressPct").textContent = `${job.progress || 0}%`;
+        $("jobProgressFill").style.width = `${job.progress || 0}%`;
+
+        if (job.status === "completed") {
+          clearInterval(activePollTimer);
+          toast(`Ready: ${job.title}`, "success");
+          updateSynthesisDownloadBox(job);
+          updateEngineUI();
+          await loadJobs();
+          await openJobInMixer(job);
+        } else if (job.status === "failed") {
+          clearInterval(activePollTimer);
+          toast(job.error || "Separation failed", "error");
+          $("jobProgressText").textContent = `Failed: ${job.error || "Unknown error"}`;
+          updateEngineUI();
+          loadJobs();
+        }
+      } catch (_) {}
+    }, 900);
+  }
+
+  // ---------- Library / Karaoke Playlist Folders ----------
+  function getFilteredJobs() {
+    if (activeFolderFilter === "__all__") return allJobs;
+    if (activeFolderFilter === "__unsorted__") return allJobs.filter((j) => !j.folder_id);
+    return allJobs.filter((j) => j.folder_id === activeFolderFilter);
+  }
+
+  function renderUploadFolderSelect() {
+    const sel = $("uploadFolderSelect");
+    const prev = sel.value;
+    sel.innerHTML =
+      `<option value="">Unsorted (All Tracks)</option>` +
+      playlists
+        .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`)
+        .join("");
+    if (playlists.some((p) => p.id === prev)) {
+      sel.value = prev;
+    } else if (
+      activeFolderFilter !== "__all__" &&
+      activeFolderFilter !== "__unsorted__" &&
+      playlists.some((p) => p.id === activeFolderFilter)
+    ) {
+      sel.value = activeFolderFilter;
+    }
+  }
+
+  function renderFolderBar() {
+    const bar = $("folderBar");
+    const unsortedCount = allJobs.filter((j) => !j.folder_id).length;
+
+    const pills = [
+      { id: "__all__", label: "All Tracks", count: allJobs.length },
+      { id: "__unsorted__", label: "Unsorted", count: unsortedCount },
+      ...playlists.map((p) => ({
+        id: p.id,
+        label: `📁 ${p.name}`,
+        count: allJobs.filter((j) => j.folder_id === p.id).length,
+      })),
+    ];
+
+    bar.innerHTML = pills
+      .map(
+        (p) => `
+          <button class="folder-pill ${activeFolderFilter === p.id ? "active" : ""}" data-folder-pill="${escapeHtml(p.id)}">
+            <span>${escapeHtml(p.label)}</span>
+            <span class="folder-count">${p.count}</span>
+          </button>
+        `
+      )
+      .join("");
+
+    bar.querySelectorAll("[data-folder-pill]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeFolderFilter = btn.dataset.folderPill;
+        if (
+          activeFolderFilter !== "__all__" &&
+          activeFolderFilter !== "__unsorted__"
+        ) {
+          $("uploadFolderSelect").value = activeFolderFilter;
+        }
+        renderFolderBar();
+        renderJobsList();
+      });
+    });
+
+    const isCustomFolder =
+      activeFolderFilter !== "__all__" &&
+      activeFolderFilter !== "__unsorted__" &&
+      playlists.some((p) => p.id === activeFolderFilter);
+    $("folderActiveMeta").classList.toggle("hidden", !isCustomFolder);
+    if (isCustomFolder) {
+      const pl = playlists.find((p) => p.id === activeFolderFilter);
+      const completedCount = getFilteredJobs().filter((j) => j.status === "completed").length;
+      $("folderActiveName").textContent = `Folder: ${pl.name} · ${completedCount} playable track(s)`;
+    }
+
+    const playableInView = getFilteredJobs().filter((j) => j.status === "completed");
+    $("btnPlayFolder").disabled = playableInView.length === 0;
+  }
+
+  function renderJobsList() {
+    const container = $("jobsList");
+    const jobs = getFilteredJobs();
+    if (!jobs.length) {
+      container.innerHTML = `<p class="muted small">${
+        activeFolderFilter === "__all__"
+          ? "No tracks processed yet."
+          : "No tracks in this folder yet. Move a song here using its folder menu or extract a new song into it."
+      }</p>`;
+      return;
+    }
+
+    const folderOptions = (selectedId) =>
+      `<option value="" ${!selectedId ? "selected" : ""}>Unsorted</option>` +
+      playlists
+        .map(
+          (p) =>
+            `<option value="${escapeHtml(p.id)}" ${
+              selectedId === p.id ? "selected" : ""
+            }>${escapeHtml(p.name)}</option>`
+        )
+        .join("");
+
+    container.innerHTML = jobs
+      .map((j) => {
+        const engLabel = j.engine === "demucs" ? `Demucs (${j.model_name})` : "Fast DSP";
+        const statusColor =
+          j.status === "completed" ? "pill-ok" : j.status === "failed" ? "pill-warn" : "pill-live";
+        const isCurrent = currentJob && currentJob.id === j.id;
+        return `
+          <div class="job-item ${isCurrent ? "playing-now" : ""}">
+            <div class="job-info">
+              <div class="job-title">${isCurrent ? "♪ " : ""}${escapeHtml(j.title)}</div>
+              <div class="job-meta">
+                <span class="pill ${statusColor}" style="padding:2px 7px;margin-right:6px;">${escapeHtml(j.status)}</span>
+                ${escapeHtml(engLabel)} · ${j.duration_sec ? fmtTime(j.duration_sec) : "—"} · ${escapeHtml(j.message || "")}
+              </div>
+            </div>
+            <div class="job-actions">
+              <select class="job-folder-select" data-move-job="${escapeHtml(j.id)}" title="Move to folder">
+                ${folderOptions(j.folder_id)}
+              </select>
+              ${
+                j.status === "completed"
+                  ? `<a class="btn btn-secondary btn-sm" href="/api/jobs/${escapeHtml(j.id)}/stems/instrumental?format=wav&download=true" download="${escapeHtml(j.title)}_instrumental.wav" title="Download Instrumental WAV">↓ WAV</a>
+                     <button class="btn btn-primary btn-sm" data-open-job="${escapeHtml(j.id)}">Play</button>`
+                  : ""
+              }
+              <button class="btn btn-ghost btn-sm" data-del-job="${escapeHtml(j.id)}">Delete</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    container.querySelectorAll("[data-move-job]").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        const id = sel.dataset.moveJob;
+        const folderId = sel.value || null;
+        const r = await fetch(`/api/jobs/${id}/folder`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ folder_id: folderId }),
+        });
+        if (r.ok) {
+          const updated = await r.json();
+          const idx = allJobs.findIndex((x) => x.id === id);
+          if (idx >= 0) allJobs[idx] = updated;
+          renderFolderBar();
+          renderJobsList();
+          toast(folderId ? "Moved to folder!" : "Moved to Unsorted");
+        } else {
+          toast("Could not move track", "error");
+        }
+      });
+    });
+
+    container.querySelectorAll("[data-open-job]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const playable = getFilteredJobs().filter((j) => j.status === "completed");
+        playbackQueue = playable;
+        const r = await fetch(`/api/jobs/${btn.dataset.openJob}`);
+        if (r.ok) await openJobInMixer(await r.json(), true);
+      });
+    });
+
+    container.querySelectorAll("[data-del-job]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.delJob;
+        if (currentJob && currentJob.id === id) stopMixer();
+        await fetch(`/api/jobs/${id}`, { method: "DELETE" });
+        await loadJobs();
+        toast("Track deleted");
+      });
+    });
+  }
+
+  async function loadPlaylists() {
+    try {
+      const res = await fetch("/api/playlists");
+      if (!res.ok) return;
+      const data = await res.json();
+      playlists = data.playlists || [];
+      if (
+        activeFolderFilter !== "__all__" &&
+        activeFolderFilter !== "__unsorted__" &&
+        !playlists.some((p) => p.id === activeFolderFilter)
+      ) {
+        activeFolderFilter = "__all__";
+      }
+      renderUploadFolderSelect();
+      renderFolderBar();
+      renderJobsList();
+    } catch (_) {}
+  }
+
+  async function loadJobs() {
+    try {
+      const res = await fetch("/api/jobs");
+      const data = await res.json();
+      allJobs = data.jobs || [];
+      renderFolderBar();
+      renderJobsList();
+    } catch (_) {}
+  }
+
+  $("btnNewFolder").addEventListener("click", async () => {
+    const name = window.prompt("New karaoke folder / playlist name:");
+    if (!name || !name.trim()) return;
+    const r = await fetch("/api/playlists", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name.trim() }),
+    });
+    if (r.ok) {
+      const data = await r.json();
+      playlists = data.playlists || [];
+      activeFolderFilter = data.playlist.id;
+      renderUploadFolderSelect();
+      renderFolderBar();
+      renderJobsList();
+      toast(`Created folder "${data.playlist.name}"`, "success");
+    } else {
+      const err = await r.json().catch(() => ({}));
+      toast(err.detail || "Could not create folder", "error");
+    }
+  });
+
+  $("btnRenameFolder").addEventListener("click", async () => {
+    const pl = playlists.find((p) => p.id === activeFolderFilter);
+    if (!pl) return;
+    const name = window.prompt("Rename folder:", pl.name);
+    if (!name || !name.trim() || name.trim() === pl.name) return;
+    const r = await fetch(`/api/playlists/${pl.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name.trim() }),
+    });
+    if (r.ok) {
+      playlists = (await r.json()).playlists || [];
+      renderUploadFolderSelect();
+      renderFolderBar();
+      renderJobsList();
+      toast("Folder renamed", "success");
+    }
+  });
+
+  $("btnDeleteFolder").addEventListener("click", async () => {
+    const pl = playlists.find((p) => p.id === activeFolderFilter);
+    if (!pl) return;
+    if (!window.confirm(`Delete folder "${pl.name}"?\nYour extracted songs will NOT be deleted — they will move to Unsorted.`)) {
+      return;
+    }
+    const r = await fetch(`/api/playlists/${pl.id}`, { method: "DELETE" });
+    if (r.ok) {
+      playlists = (await r.json()).playlists || [];
+      activeFolderFilter = "__all__";
+      renderUploadFolderSelect();
+      await loadJobs();
+      toast(`Folder "${pl.name}" deleted (songs kept in Unsorted)`);
+    }
+  });
+
+  $("btnPlayFolder").addEventListener("click", async () => {
+    const playable = getFilteredJobs().filter((j) => j.status === "completed");
+    if (!playable.length) return;
+    playbackQueue = playable;
+    const r = await fetch(`/api/jobs/${playable[0].id}`);
+    if (r.ok) {
+      await openJobInMixer(await r.json(), true);
+      toast(`Playing folder queue (${playable.length} tracks)`, "success");
+    }
+  });
+
+  $("btnRefreshJobs").addEventListener("click", () => {
+    loadPlaylists();
+    loadJobs();
+  });
+
+  // ---------- Multi-Track Stem Mixer ----------
+  function ensureMixerCtx() {
+    if (!mixer.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      mixer.ctx = new AudioCtx();
+    }
+    if (mixer.ctx.state === "suspended") mixer.ctx.resume();
+    return mixer.ctx;
+  }
+
+  function stopMixerSources() {
+    Object.values(mixer.sources).forEach((src) => {
+      try { src.stop(); } catch (_) {}
+      try { src.disconnect(); } catch (_) {}
+    });
+    mixer.sources = {};
+    mixer.playing = false;
+    cancelAnimationFrame(mixer.rafId);
+    $("btnMixerPlay").textContent = "▶";
+  }
+
+  // ---------- Japanese Karaoke Vocal Guide ----------
+  const vocalGuide = window.JapaneseVocalGuide
+    ? new window.JapaneseVocalGuide(
+        $("vocalGuideCanvas"),
+        $("vocalGuideStatus"),
+        $("vocalGuideScore")
+      )
+    : null;
+  let vocalGuideVisible = true;
+
+  if ($("btnToggleVocalGuide")) {
+    $("btnToggleVocalGuide").addEventListener("click", () => {
+      vocalGuideVisible = !vocalGuideVisible;
+      $("vocalGuideCanvas").classList.toggle("hidden", !vocalGuideVisible);
+      $("btnToggleVocalGuide").textContent = vocalGuideVisible ? "Hide" : "Show";
+    });
+  }
+
+  if ($("btnToggleGuideMic") && vocalGuide) {
+    $("btnToggleGuideMic").addEventListener("click", async () => {
+      try {
+        const active = await vocalGuide.toggleMic();
+        $("btnToggleGuideMic").classList.toggle("active-toggle", active);
+        $("btnToggleGuideMic").textContent = active ? "🎤 Mic: ON" : "🎤 Mic";
+        $("vocalGuideScore").className = active
+          ? "mono small pill pill-live"
+          : "mono small pill pill-muted";
+        vocalGuide.render(getCurrentPlaybackTime(), mixer.playing);
+      } catch (err) {
+        toast(err.message || "Could not access microphone", "error");
+      }
+    });
+  }
+
+  if ($("btnToggleGuideTone") && vocalGuide) {
+    $("btnToggleGuideTone").addEventListener("click", () => {
+      const next = !vocalGuide.guideToneEnabled;
+      vocalGuide.setGuideTone(next);
+      $("btnToggleGuideTone").classList.toggle("active-toggle", next);
+    });
+  }
+
+  function stemDownloadUrl(jobId, stemName, format) {
+    return `/api/jobs/${encodeURIComponent(jobId)}/stems/${encodeURIComponent(stemName)}?format=${format}&download=true`;
+  }
+
+  function updateSynthesisDownloadBox(job) {
+    const box = $("synthesisDirectDownload");
+    if (!box || !job || job.status !== "completed") return;
+    const safeTitle = job.title || "track";
+    $("synthDownloadTitle").textContent = safeTitle;
+
+    const wavLink = $("synthDownloadWav");
+    wavLink.href = stemDownloadUrl(job.id, "instrumental", "wav");
+    wavLink.setAttribute("download", `${safeTitle}_instrumental.wav`);
+
+    const mp3Link = $("synthDownloadMp3");
+    mp3Link.href = stemDownloadUrl(job.id, "instrumental", "mp3");
+    mp3Link.setAttribute("download", `${safeTitle}_instrumental.mp3`);
+
+    const hasVocals = Boolean(job.stems?.vocals);
+    const vocLink = $("synthDownloadVocals");
+    vocLink.classList.toggle("hidden", !hasVocals);
+    if (hasVocals) {
+      vocLink.href = stemDownloadUrl(job.id, "vocals", "wav");
+      vocLink.setAttribute("download", `${safeTitle}_vocals.wav`);
+    }
+    box.classList.remove("hidden");
+  }
+
+  function stopMixer() {
+    stopMixerSources();
+    mixer.offset = 0;
+    if (vocalGuide) vocalGuide.stopGuideTone();
+    updateMixerUIFrame();
+  }
+
+  function getOrderedStems(job) {
+    const order = ["instrumental", "vocals", "drums", "bass", "other", "original"];
+    const keys = Object.keys(job.stems || {});
+    return order.filter((k) => keys.includes(k)).concat(keys.filter((k) => !order.includes(k)));
+  }
+
+  function applyMixerGains() {
+    if (!mixer.ctx) return;
+    const anySolo = Object.values(mixer.solo).some(Boolean);
+    const now = mixer.ctx.currentTime;
+    Object.keys(mixer.buffers).forEach((name) => {
+      const gNode = mixer.gains[name];
+      if (!gNode) return;
+      const shouldPlay = anySolo ? Boolean(mixer.solo[name]) : !mixer.muted[name];
+      const target = shouldPlay ? (mixer.volumes[name] ?? 1.0) : 0.0;
+      gNode.gain.setTargetAtTime(target, now, 0.02);
+    });
+  }
+
+  function setQuickPreset(preset) {
+    if (!currentJob) return;
+    const stems = Object.keys(mixer.buffers);
+    stems.forEach((s) => {
+      mixer.solo[s] = false;
+      mixer.muted[s] = true;
+      mixer.volumes[s] = 1.0;
+    });
+
+    if (preset === "instrumental") {
+      if (stems.includes("instrumental")) {
+        mixer.muted.instrumental = false;
+      } else {
+        ["drums", "bass", "other"].forEach((s) => {
+          if (stems.includes(s)) mixer.muted[s] = false;
+        });
+      }
+    } else if (preset === "original") {
+      if (stems.includes("original")) mixer.muted.original = false;
+    } else if (preset === "vocals") {
+      if (stems.includes("vocals")) mixer.muted.vocals = false;
+    }
+
+    document.querySelectorAll("#quickModes .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.preset === preset);
+    });
+    renderStemRows();
+    applyMixerGains();
+  }
+
+  document.querySelectorAll("#quickModes .chip").forEach((chip) => {
+    chip.addEventListener("click", () => setQuickPreset(chip.dataset.preset));
+  });
+
+  function renderStemRows() {
+    if (!currentJob) return;
+    const stems = getOrderedStems(currentJob);
+    const list = $("stemList");
+    list.innerHTML = stems
+      .map((name) => {
+        const volPct = Math.round((mixer.volumes[name] ?? 1) * 100);
+        const color = STEM_COLORS[name] || "#94a3b8";
+        return `
+          <div class="stem-row" data-stem="${escapeHtml(name)}">
+            <div class="stem-name">
+              <span class="stem-color" style="background:${color}"></span>
+              ${escapeHtml(name)}
+            </div>
+            <div class="stem-btns">
+              <button class="ms-btn mute ${mixer.muted[name] ? "on" : ""}" data-mute="${escapeHtml(name)}" title="Mute">M</button>
+              <button class="ms-btn solo ${mixer.solo[name] ? "on" : ""}" data-solo="${escapeHtml(name)}" title="Solo">S</button>
+            </div>
+            <input type="range" min="0" max="150" value="${volPct}" data-vol="${escapeHtml(name)}" />
+            <span class="mono small" style="text-align:right">${volPct}%</span>
+          </div>
+        `;
+      })
+      .join("");
+
+    list.querySelectorAll("[data-mute]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.mute;
+        mixer.muted[name] = !mixer.muted[name];
+        btn.classList.toggle("on", mixer.muted[name]);
+        applyMixerGains();
+      });
+    });
+
+    list.querySelectorAll("[data-solo]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.solo;
+        mixer.solo[name] = !mixer.solo[name];
+        btn.classList.toggle("on", mixer.solo[name]);
+        applyMixerGains();
+      });
+    });
+
+    list.querySelectorAll("[data-vol]").forEach((slider) => {
+      slider.addEventListener("input", () => {
+        const name = slider.dataset.vol;
+        mixer.volumes[name] = Number(slider.value) / 100;
+        slider.nextElementSibling.textContent = `${slider.value}%`;
+        applyMixerGains();
+      });
+    });
+  }
+
+  function drawMixerWaveform(progress = 0) {
+    const canvas = $("mixerWaveform");
+    const g = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+    g.fillStyle = "#080b12";
+    g.fillRect(0, 0, w, h);
+
+    const buf = mixer.buffers.instrumental || mixer.buffers.original;
+    if (!buf) return;
+    const data = buf.getChannelData(0);
+    const step = Math.ceil(data.length / w);
+    const amp = h / 2 - 6;
+
+    const playedX = Math.floor(progress * w);
+    for (let x = 0; x < w; x++) {
+      let min = 1.0;
+      let max = -1.0;
+      const start = x * step;
+      for (let i = 0; i < step; i += Math.max(1, Math.floor(step / 16))) {
+        const v = data[start + i] || 0;
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+      g.fillStyle = x <= playedX ? "#38bdf8" : "rgba(148, 163, 184, 0.35)";
+      const top = h / 2 + min * amp;
+      const barH = Math.max(2, (max - min) * amp);
+      g.fillRect(x, top, 1, barH);
+    }
+
+    // Playhead
+    g.fillStyle = "#f8fafc";
+    g.fillRect(playedX, 0, 2, h);
+  }
+
+  function getCurrentPlaybackTime() {
+    if (!mixer.playing || !mixer.ctx) return mixer.offset;
+    return Math.min(mixer.duration, mixer.offset + (mixer.ctx.currentTime - mixer.startedAt) * mixer.speed);
+  }
+
+  function updateMixerUIFrame() {
+    const cur = getCurrentPlaybackTime();
+    const prog = mixer.duration > 0 ? cur / mixer.duration : 0;
+    $("mixerTime").textContent = `${fmtTime(cur)} / ${fmtTime(mixer.duration)}`;
+    drawMixerWaveform(prog);
+    if (vocalGuide && vocalGuideVisible) {
+      vocalGuide.render(cur, mixer.playing);
+    }
+
+    if (mixer.playing) {
+      if (cur >= mixer.duration) {
+        if ($("chkAutoPlayNext")?.checked) {
+          playNextInQueue(true);
+        } else {
+          stopMixer();
+        }
+      } else {
+        mixer.rafId = requestAnimationFrame(updateMixerUIFrame);
+      }
+    }
+  }
+
+  async function playNextInQueue(fromEnded = false) {
+    const queue = playbackQueue.length
+      ? playbackQueue
+      : getFilteredJobs().filter((j) => j.status === "completed");
+    if (!queue.length || !currentJob) {
+      stopMixer();
+      return;
+    }
+    const idx = queue.findIndex((j) => j.id === currentJob.id);
+    const nextIdx = idx >= 0 ? idx + 1 : 0;
+    if (nextIdx >= queue.length) {
+      if (fromEnded) {
+        stopMixer();
+        toast("Reached end of folder playlist");
+        return;
+      }
+      // Manual Next wraps around to start
+      const r = await fetch(`/api/jobs/${queue[0].id}`);
+      if (r.ok) await openJobInMixer(await r.json(), true);
+      return;
+    }
+    const r = await fetch(`/api/jobs/${queue[nextIdx].id}`);
+    if (r.ok) await openJobInMixer(await r.json(), true);
+  }
+
+  function startMixerPlayback(fromOffset = mixer.offset) {
+    if (!Object.keys(mixer.buffers).length) return;
+    ensureMixerCtx();
+    stopMixerSources();
+
+    mixer.offset = Math.max(0, Math.min(mixer.duration, fromOffset));
+    mixer.startedAt = mixer.ctx.currentTime;
+    mixer.playing = true;
+
+    Object.entries(mixer.buffers).forEach(([name, buffer]) => {
+      const src = mixer.ctx.createBufferSource();
+      src.buffer = buffer;
+      src.playbackRate.value = mixer.speed;
+      if (!mixer.gains[name]) {
+        mixer.gains[name] = mixer.ctx.createGain();
+        mixer.gains[name].connect(mixer.ctx.destination);
+      }
+      src.connect(mixer.gains[name]);
+      src.start(0, mixer.offset);
+      mixer.sources[name] = src;
+    });
+
+    applyMixerGains();
+    $("btnMixerPlay").textContent = "❚❚";
+    updateMixerUIFrame();
+  }
+
+  async function openJobInMixer(job, autoStart = false) {
+    stopMixer();
+    currentJob = job;
+    ensureMixerCtx();
+    renderJobsList();
+
+    $("mixerTitle").textContent = job.title;
+    $("mixerSubtitle").textContent =
+      job.engine === "demucs"
+        ? `Demucs AI (${job.model_name}) · Loading stems…`
+        : "Fast DSP STFT · Loading stems…";
+    $("mixerEmpty").classList.add("hidden");
+    $("mixerActive").classList.remove("hidden");
+
+    mixer.buffers = {};
+    mixer.gains = {};
+    mixer.volumes = {};
+    mixer.muted = {};
+    mixer.solo = {};
+
+    const stems = getOrderedStems(job);
+    await Promise.all(
+      stems.map(async (name) => {
+        const res = await fetch(`/api/jobs/${job.id}/stems/${encodeURIComponent(name)}?format=wav`);
+        if (!res.ok) return;
+        const arr = await res.arrayBuffer();
+        const decoded = await mixer.ctx.decodeAudioData(arr);
+        mixer.buffers[name] = decoded;
+        const g = mixer.ctx.createGain();
+        g.connect(mixer.ctx.destination);
+        mixer.gains[name] = g;
+        mixer.volumes[name] = 1.0;
+      })
+    );
+
+    mixer.duration = Math.max(
+      0,
+      ...Object.values(mixer.buffers).map((b) => b.duration || 0)
+    );
+
+    $("mixerSubtitle").textContent =
+      job.engine === "demucs"
+        ? `Demucs AI (${job.model_name}) · ${fmtTime(mixer.duration)}`
+        : `Fast DSP STFT · ${fmtTime(mixer.duration)}`;
+
+    setQuickPreset("instrumental");
+    drawMixerWaveform(0);
+    $("mixerTime").textContent = `0:00 / ${fmtTime(mixer.duration)}`;
+
+    if (vocalGuide) {
+      const guideBuf = mixer.buffers.vocals || mixer.buffers.original || mixer.buffers.instrumental;
+      vocalGuide.loadFromBuffer(guideBuf);
+    }
+
+    const safeTitle = job.title || "track";
+    const instWav = $("btnDownloadInstWav");
+    instWav.href = stemDownloadUrl(job.id, "instrumental", "wav");
+    instWav.setAttribute("download", `${safeTitle}_instrumental.wav`);
+
+    const instMp3 = $("btnDownloadInstMp3");
+    instMp3.href = stemDownloadUrl(job.id, "instrumental", "mp3");
+    instMp3.setAttribute("download", `${safeTitle}_instrumental.mp3`);
+
+    const hasVocals = Boolean(job.stems?.vocals);
+    const vocWav = $("btnDownloadVocalsWav");
+    vocWav.classList.toggle("hidden", !hasVocals);
+    if (hasVocals) {
+      vocWav.href = stemDownloadUrl(job.id, "vocals", "wav");
+      vocWav.setAttribute("download", `${safeTitle}_vocals.wav`);
+    }
+    if (autoStart) {
+      startMixerPlayback(0);
+    }
+  }
+
+  $("btnMixerNext").addEventListener("click", () => playNextInQueue(false));
+
+  $("btnMixerPlay").addEventListener("click", () => {
+    if (mixer.playing) {
+      mixer.offset = getCurrentPlaybackTime();
+      stopMixerSources();
+      updateMixerUIFrame();
+    } else {
+      startMixerPlayback(mixer.offset >= mixer.duration - 0.05 ? 0 : mixer.offset);
+    }
+  });
+
+  $("btnMixerStop").addEventListener("click", stopMixer);
+
+  $("mixerSpeed").addEventListener("change", (e) => {
+    const newSpeed = Number(e.target.value);
+    if (mixer.playing) {
+      mixer.offset = getCurrentPlaybackTime();
+      mixer.speed = newSpeed;
+      startMixerPlayback(mixer.offset);
+    } else {
+      mixer.speed = newSpeed;
+    }
+  });
+
+  $("mixerWaveform").addEventListener("click", (e) => {
+    if (!mixer.duration) return;
+    const rect = e.target.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const targetSec = ratio * mixer.duration;
+    if (mixer.playing) {
+      startMixerPlayback(targetSec);
+    } else {
+      mixer.offset = targetSec;
+      updateMixerUIFrame();
+    }
+  });
+
+  // Client-Side Custom Mixdown WAV Export
+  function encodeWav16(audioBuffer) {
+    const numCh = audioBuffer.numberOfChannels;
+    const sr = audioBuffer.sampleRate;
+    const len = audioBuffer.length;
+    const blockAlign = numCh * 2;
+    const byteLen = 44 + len * blockAlign;
+    const buffer = new ArrayBuffer(byteLen);
+    const view = new DataView(buffer);
+
+    const writeStr = (off, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, byteLen - 8, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, numCh, true);
+    view.setUint32(24, sr, true);
+    view.setUint32(28, sr * blockAlign, true);
+    view.setUint16(32, blockAlign, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, len * blockAlign, true);
+
+    const channels = [];
+    for (let c = 0; c < numCh; c++) channels.push(audioBuffer.getChannelData(c));
+    let offset = 44;
+    for (let i = 0; i < len; i++) {
+      for (let c = 0; c < numCh; c++) {
+        const s = Math.max(-1, Math.min(1, channels[c][i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        offset += 2;
+      }
+    }
+    return new Blob([buffer], { type: "audio/wav" });
+  }
+
+  $("btnExportCustomMix").addEventListener("click", async () => {
+    if (!currentJob || !mixer.duration) return;
+    const anySolo = Object.values(mixer.solo).some(Boolean);
+    const activeStems = Object.entries(mixer.buffers).filter(([name]) =>
+      anySolo ? Boolean(mixer.solo[name]) : !mixer.muted[name]
+    );
+    if (!activeStems.length) {
+      toast("Unmute or solo at least one stem to export.", "error");
+      return;
+    }
+
+    toast("Rendering custom mix…");
+    const sr = activeStems[0][1].sampleRate;
+    const frames = Math.ceil(mixer.duration * sr);
+    const offCtx = new OfflineAudioContext(2, frames, sr);
+    activeStems.forEach(([name, buf]) => {
+      const src = offCtx.createBufferSource();
+      src.buffer = buf;
+      const g = offCtx.createGain();
+      g.gain.value = mixer.volumes[name] ?? 1.0;
+      src.connect(g);
+      g.connect(offCtx.destination);
+      src.start(0);
+    });
+
+    const rendered = await offCtx.startRendering();
+    const blob = encodeWav16(rendered);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${currentJob.title}_custom_mix.wav`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast("Custom mix exported!", "success");
+  });
+
+  // ---------- Tab 2: Live Browser Tab Vocal Reducer ----------
+  const liveReducer = new window.LiveVocalReducer();
+  liveReducer.startVisualizer($("liveCanvas"), $("liveDbMeter"));
+
+  const LIVE_PRESETS = {
+    clean_karaoke: { cancel: 90, deHiss: 9500, lowXover: 135, highXover: 6800, notch: -5, bass: 2.5, treble: -1.5, sideGain: 0.68, solo: false, bypass: false },
+    karaoke_max: { cancel: 100, deHiss: 8500, lowXover: 115, highXover: 7800, notch: -6, bass: 3, treble: -2, sideGain: 0.72, solo: false, bypass: false },
+    bass_safe: { cancel: 92, deHiss: 10000, lowXover: 220, highXover: 6500, notch: -7, bass: 4, treble: -1, sideGain: 0.68, solo: false, bypass: false },
+    vocal_solo: { cancel: 100, deHiss: 16000, lowXover: 130, highXover: 7000, notch: 0, bass: 0, treble: 0, sideGain: 0.68, solo: true, bypass: false },
+    bypass: { cancel: 90, deHiss: 16000, lowXover: 135, highXover: 6800, notch: 0, bass: 0, treble: 0, sideGain: 0.68, solo: false, bypass: true },
+  };
+
+  function syncLiveSliderLabels() {
+    $("liveCancelVal").textContent = `${$("liveCancel").value}%`;
+    $("liveDeHissVal").textContent = `${$("liveDeHiss").value} Hz`;
+    $("liveLowXoverVal").textContent = `${$("liveLowXover").value} Hz`;
+    $("liveHighXoverVal").textContent = `${$("liveHighXover").value} Hz`;
+    const n = Number($("liveNotch").value);
+    $("liveNotchVal").textContent = `${n > 0 ? "+" : ""}${n} dB`;
+    const b = Number($("liveBass").value);
+    $("liveBassVal").textContent = `${b > 0 ? "+" : ""}${b} dB`;
+    const t = Number($("liveTreble").value);
+    $("liveTrebleVal").textContent = `${t > 0 ? "+" : ""}${t} dB`;
+    $("liveVolVal").textContent = `${$("liveVol").value}%`;
+  }
+
+  function pushLiveParams() {
+    syncLiveSliderLabels();
+    liveReducer.updateParams({
+      cancel: Number($("liveCancel").value) / 100,
+      deHissHz: Number($("liveDeHiss").value),
+      lowXover: Number($("liveLowXover").value),
+      highXover: Number($("liveHighXover").value),
+      notchDb: Number($("liveNotch").value),
+      bassDb: Number($("liveBass").value),
+      trebleDb: Number($("liveTreble").value),
+      volume: Number($("liveVol").value) / 100,
+    });
+  }
+
+  ["liveCancel", "liveDeHiss", "liveLowXover", "liveHighXover", "liveNotch", "liveBass", "liveTreble", "liveVol"].forEach((id) => {
+    $(id).addEventListener("input", pushLiveParams);
+  });
+
+  function updateBypassBtn() {
+    const btn = $("btnLiveBypass");
+    btn.textContent = `A/B Bypass: ${liveReducer.bypass ? "ON (Original)" : "OFF"}`;
+    btn.classList.toggle("active-toggle", liveReducer.bypass);
+  }
+
+  $("btnLiveBypass").addEventListener("click", () => {
+    liveReducer.setBypass(!liveReducer.bypass);
+    updateBypassBtn();
+  });
+
+  document.querySelectorAll("#livePresets .chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const p = LIVE_PRESETS[chip.dataset.livePreset];
+      if (!p) return;
+      document.querySelectorAll("#livePresets .chip").forEach((c) => c.classList.remove("active"));
+      chip.classList.add("active");
+
+      $("liveCancel").value = p.cancel;
+      $("liveDeHiss").value = p.deHiss;
+      $("liveLowXover").value = p.lowXover;
+      $("liveHighXover").value = p.highXover;
+      $("liveNotch").value = p.notch;
+      $("liveBass").value = p.bass;
+      $("liveTreble").value = p.treble;
+      liveReducer.updateParams({ sideGain: p.sideGain ?? 0.68 });
+      liveReducer.setVocalSolo(p.solo);
+      liveReducer.setBypass(p.bypass);
+      updateBypassBtn();
+      pushLiveParams();
+    });
+  });
+
+  $("btnStartLiveCapture").addEventListener("click", async () => {
+    try {
+      const info = await liveReducer.startTabCapture(() => {
+        $("liveStatePill").textContent = "Idle";
+        $("liveStatePill").className = "pill pill-muted";
+        $("btnStartLiveCapture").classList.remove("hidden");
+        $("btnStopLiveCapture").classList.add("hidden");
+        liveReducer.startVisualizer($("liveCanvas"), $("liveDbMeter"));
+      });
+      $("liveLocalBar").classList.add("hidden");
+      $("liveStatePill").textContent = "LIVE";
+      $("liveStatePill").className = "pill pill-live";
+      $("btnStartLiveCapture").classList.add("hidden");
+      $("btnStopLiveCapture").classList.remove("hidden");
+      liveReducer.startVisualizer($("liveCanvas"), $("liveDbMeter"));
+      toast(`Capturing: ${info.label}`, "success");
+    } catch (err) {
+      toast(err.message || "Capture cancelled", "error");
+    }
+  });
+
+  $("btnStopLiveCapture").addEventListener("click", () => {
+    liveReducer.stop();
+    $("liveStatePill").textContent = "Idle";
+    $("liveStatePill").className = "pill pill-muted";
+    $("btnStartLiveCapture").classList.remove("hidden");
+    $("btnStopLiveCapture").classList.add("hidden");
+    liveReducer.startVisualizer($("liveCanvas"), $("liveDbMeter"));
+  });
+
+  $("liveLocalFile").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const audioEl = $("liveLocalAudio");
+    audioEl.src = url;
+    $("liveLocalName").textContent = file.name;
+    $("liveLocalBar").classList.remove("hidden");
+    liveReducer.attachLocalAudio(audioEl);
+    liveReducer.startVisualizer($("liveCanvas"), $("liveDbMeter"));
+    $("liveStatePill").textContent = "LOCAL PREVIEW";
+    $("liveStatePill").className = "pill pill-ok";
+    $("btnStartLiveCapture").classList.remove("hidden");
+    $("btnStopLiveCapture").classList.add("hidden");
+    audioEl.play().catch(() => {});
+  });
+
+  // ---------- Tab 3: YouTube Music Hub ----------
+  let bookmarks = [];
+
+  function renderTrackList(container, tracks, isBookmarks = false) {
+    if (!tracks.length) {
+      container.innerHTML = `<p class="muted small">${
+        isBookmarks ? "No saved tracks yet." : "No matching songs found."
+      }</p>`;
+      return;
+    }
+
+    container.innerHTML = tracks
+      .map(
+        (t, idx) => `
+          <div class="track-item">
+            <img class="track-thumb" src="${escapeHtml(t.thumbnail || "")}" alt="" loading="lazy" />
+            <div class="track-meta">
+              <div class="track-title" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</div>
+              <div class="track-sub">
+                ${escapeHtml(t.artist || "Unknown")}${t.duration ? ` · ${escapeHtml(t.duration)}` : ""}
+              </div>
+            </div>
+            <div class="track-actions">
+              <button class="btn btn-primary btn-sm" data-preview="${idx}">▶</button>
+              <a class="btn btn-secondary btn-sm" href="${escapeHtml(t.yt_music_url)}" target="_blank" rel="noopener" title="Open in YouTube Music">YT Music</a>
+              ${
+                isBookmarks
+                  ? `<button class="btn btn-ghost btn-sm" data-unsave="${escapeHtml(t.video_id)}">✕</button>`
+                  : `<button class="btn btn-ghost btn-sm" data-save="${idx}" title="Save to queue">＋</button>`
+              }
+            </div>
+          </div>
+        `
+      )
+      .join("");
+
+    container.querySelectorAll("[data-preview]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const track = tracks[Number(btn.dataset.preview)];
+        if (track) previewTrack(track);
+      });
+    });
+
+    container.querySelectorAll("[data-save]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const track = tracks[Number(btn.dataset.save)];
+        if (!track) return;
+        const r = await fetch("/api/youtube/bookmarks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(track),
+        });
+        if (r.ok) {
+          const data = await r.json();
+          bookmarks = data.bookmarks || [];
+          renderBookmarks();
+          toast("Saved to queue!", "success");
+        }
+      });
+    });
+
+    container.querySelectorAll("[data-unsave]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const vid = btn.dataset.unsave;
+        const r = await fetch(`/api/youtube/bookmarks/${encodeURIComponent(vid)}`, { method: "DELETE" });
+        if (r.ok) {
+          const data = await r.json();
+          bookmarks = data.bookmarks || [];
+          renderBookmarks();
+        }
+      });
+    });
+  }
+
+  function previewTrack(track) {
+    $("ytPlayerWrap").innerHTML = `
+      <iframe
+        src="${escapeHtml(track.embed_url)}"
+        allow="autoplay; encrypted-media; picture-in-picture"
+        allowfullscreen
+        title="${escapeHtml(track.title)}"
+      ></iframe>
+    `;
+    const np = $("ytNowPlaying");
+    np.classList.remove("hidden");
+    np.innerHTML = `
+      <div>
+        <strong>${escapeHtml(track.title)}</strong>
+        <span class="muted"> · ${escapeHtml(track.artist || "")}</span>
+      </div>
+      <a href="${escapeHtml(track.yt_music_url)}" target="_blank" rel="noopener">Open in YouTube Music ↗</a>
+    `;
+  }
+
+  function renderBookmarks() {
+    $("bookmarkCount").textContent = String(bookmarks.length);
+    renderTrackList($("bookmarksList"), bookmarks, true);
+  }
+
+  async function loadBookmarks() {
+    try {
+      const r = await fetch("/api/youtube/bookmarks");
+      if (r.ok) {
+        bookmarks = (await r.json()).bookmarks || [];
+        renderBookmarks();
+      }
+    } catch (_) {}
+  }
+
+  $("btnToggleYtSettings").addEventListener("click", () => {
+    $("ytSettingsBox").classList.toggle("hidden");
+  });
+
+  $("btnSaveYtKey").addEventListener("click", async () => {
+    const key = $("ytApiKeyInput").value.trim();
+    const r = await fetch("/api/youtube/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: key }),
+    });
+    if (r.ok) {
+      $("ytApiKeyInput").value = "";
+      $("ytSettingsBox").classList.add("hidden");
+      toast("YouTube API key saved!", "success");
+      loadHealth();
+    }
+  });
+
+  $("btnClearYtKey").addEventListener("click", async () => {
+    const r = await fetch("/api/youtube/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: "" }),
+    });
+    if (r.ok) {
+      toast("API key cleared");
+      loadHealth();
+    }
+  });
+
+  $("btnJumpToLive").addEventListener("click", () => switchTab("live"));
+
+  $("ytSearchForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = $("ytSearchInput").value.trim();
+    if (!q) return;
+    $("ytResults").innerHTML = `<div class="empty-state compact"><p>Searching YouTube Music metadata…</p></div>`;
+    $("ytResultsMeta").classList.add("hidden");
+    try {
+      const r = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}&limit=15`);
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || "Search failed");
+      $("ytResultsMeta").textContent = `${data.tracks.length} songs · source: ${data.source} (metadata only)`;
+      $("ytResultsMeta").classList.remove("hidden");
+      renderTrackList($("ytResults"), data.tracks || []);
+    } catch (err) {
+      $("ytResults").innerHTML = `<div class="empty-state compact"><p>${escapeHtml(err.message)}</p></div>`;
+      toast(err.message, "error");
+    }
+  });
+
+  $("ytPlaylistForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const url = $("ytPlaylistInput").value.trim();
+    if (!url) return;
+    $("ytResults").innerHTML = `<div class="empty-state compact"><p>Loading playlist metadata…</p></div>`;
+    $("ytResultsMeta").classList.add("hidden");
+    try {
+      const r = await fetch(`/api/youtube/playlist?url=${encodeURIComponent(url)}`);
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || "Playlist load failed");
+      $("ytResultsMeta").textContent = `Playlist: ${data.title} (${data.tracks.length} tracks · ${data.source})`;
+      $("ytResultsMeta").classList.remove("hidden");
+      renderTrackList($("ytResults"), data.tracks || []);
+    } catch (err) {
+      $("ytResults").innerHTML = `<div class="empty-state compact"><p>${escapeHtml(err.message)}</p></div>`;
+      toast(err.message, "error");
+    }
+  });
+
+  // ---------- Boot ----------
+  syncLiveSliderLabels();
+  loadHealth();
+  loadPlaylists();
+  loadJobs();
+  loadBookmarks();
+})();

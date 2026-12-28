@@ -1,0 +1,5 @@
+# Optional studio-quality AI stem separation (Demucs)
+# Recommended: install via install_ai.bat so PyTorch uses CUDA on your NVIDIA GPU.
+demucs>=4.0.1
+torch>=2.4.0
+torchaudio>=2.4.0

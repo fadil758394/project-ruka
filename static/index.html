@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KaraokeSynth Studio — Vocal to Instrumental</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2" />
+          </svg>
+        </div>
+        <div>
+          <h1>KaraokeSynth Studio</h1>
+          <p class="subtitle">Vocal-to-Instrumental · Live Tab Reducer · YouTube Music Hub</p>
+        </div>
+      </div>
+
+      <div class="status-pills" id="statusPills">
+        <span class="pill pill-ok" id="pillDsp">DSP Ready</span>
+        <span class="pill pill-warn" id="pillAi">AI: Checking…</span>
+        <span class="pill pill-muted" id="pillYt">YT Hub: …</span>
+      </div>
+    </header>
+
+    <!-- Main Navigation Tabs -->
+    <nav class="tab-bar" role="tablist">
+      <button class="tab-btn active" data-tab="studio" role="tab" aria-selected="true">
+        <span class="tab-dot cyan"></span>
+        Local AI Studio
+      </button>
+      <button class="tab-btn" data-tab="live" role="tab" aria-selected="false">
+        <span class="tab-dot violet"></span>
+        Live Tab Reducer
+      </button>
+      <button class="tab-btn" data-tab="youtube" role="tab" aria-selected="false">
+        <span class="tab-dot red"></span>
+        YouTube Music Hub
+      </button>
+    </nav>
+
+    <!-- Toast Banner -->
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <!-- ============ TAB 1: LOCAL AI STUDIO ============ -->
+    <section class="tab-panel active" id="panel-studio">
+      <div class="studio-grid">
+        <!-- Upload & Engine Card -->
+        <div class="card upload-card">
+          <div class="card-head">
+            <h2>1. Upload Audio File</h2>
+            <span class="badge">Offline Processing</span>
+          </div>
+
+          <label class="dropzone" id="dropzone" for="audioFileInput">
+            <input type="file" id="audioFileInput" accept=".wav,.mp3,.flac,.m4a,.ogg,.aac,.wma,.webm" hidden />
+            <div class="dropzone-icon">♪</div>
+            <p class="dropzone-title" id="dropzoneTitle">Drop a song here or click to browse</p>
+            <p class="dropzone-sub">WAV, MP3, FLAC, M4A, OGG · up to 250 MB</p>
+          </label>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="engineSelect">Separation Engine</label>
+              <select id="engineSelect">
+                <option value="fast_dsp">Fast DSP (STFT Mid-Side · Instant)</option>
+                <option value="demucs">AI Demucs (Studio Quality)</option>
+              </select>
+            </div>
+
+            <div class="field" id="modeField">
+              <label for="modeSelect">Output Mode</label>
+              <select id="modeSelect">
+                <option value="2stems">2 Stems (Instrumental + Vocals)</option>
+                <option value="4stems">4 Stems (Drums, Bass, Other, Vocals)</option>
+              </select>
+            </div>
+
+            <div class="field hidden" id="modelField">
+              <label for="modelSelect">Demucs Model</label>
+              <select id="modelSelect">
+                <option value="htdemucs_ft" selected>htdemucs_ft (Best Quality · Recommended)</option>
+                <option value="htdemucs">htdemucs (Faster · Balanced)</option>
+                <option value="mdx_extra">mdx_extra (Clean Vocals)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="uploadFolderSelect">Save to Folder (Playlist)</label>
+              <select id="uploadFolderSelect">
+                <option value="">Unsorted (All Tracks)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- DSP Tuning -->
+          <div class="dsp-options" id="dspOptions">
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Vocal Suppression Strength</span>
+                <span class="mono" id="dspStrengthVal">88%</span>
+              </div>
+              <input type="range" id="dspStrength" min="20" max="100" value="88" />
+            </div>
+            <div class="dual-row">
+              <div class="slider-row">
+                <div class="slider-label">
+                  <span>Keep Bass Below</span>
+                  <span class="mono" id="dspLowCutVal">150 Hz</span>
+                </div>
+                <input type="range" id="dspLowCut" min="70" max="300" value="150" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-label">
+                  <span>High Air Roll-off</span>
+                  <span class="mono" id="dspHighCutVal">6500 Hz</span>
+                </div>
+                <input type="range" id="dspHighCut" min="3000" max="11000" step="100" value="6500" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Demucs Notice -->
+          <div class="callout hidden" id="demucsNotice">
+            <strong>Demucs AI is not installed yet.</strong>
+            Run <code>install_ai.bat</code> in your project folder to install PyTorch (CUDA for your GPU) + Demucs, then refresh. You can use <strong>Fast DSP</strong> immediately right now!
+          </div>
+
+          <button class="btn btn-primary btn-block" id="btnStartSeparate" disabled>
+            Extract Instrumental
+          </button>
+
+          <!-- Progress -->
+          <div class="progress-wrap hidden" id="jobProgressWrap">
+            <div class="progress-meta">
+              <span id="jobProgressText">Processing…</span>
+              <span class="mono" id="jobProgressPct">0%</span>
+            </div>
+            <div class="progress-bar">
+              <div class="progress-fill" id="jobProgressFill" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <!-- Direct Download Links right inside Synthesis -->
+          <div class="synth-download-box hidden" id="synthesisDirectDownload">
+            <div class="synth-download-head">
+              <span class="pill pill-ok">Sintesis Selesai</span>
+              <span class="mono small" id="synthDownloadTitle"></span>
+            </div>
+            <div class="synth-download-links">
+              <a class="btn btn-primary btn-sm" id="synthDownloadWav" href="#" download>↓ Download Instrumental (.WAV)</a>
+              <a class="btn btn-secondary btn-sm" id="synthDownloadMp3" href="#" download>↓ Instrumental (.MP3)</a>
+              <a class="btn btn-ghost btn-sm" id="synthDownloadVocals" href="#" download>↓ Vocals (.WAV)</a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mixer / Player Card -->
+        <div class="card mixer-card">
+          <div class="card-head">
+            <div>
+              <h2 id="mixerTitle">2. Stem Mixer & Export</h2>
+              <p class="card-sub" id="mixerSubtitle">Separate a track or pick one from your library below.</p>
+            </div>
+            <div class="quick-modes" id="quickModes">
+              <button class="chip active" data-preset="instrumental">Instrumental</button>
+              <button class="chip" data-preset="original">Original</button>
+              <button class="chip" data-preset="vocals">Vocals Only</button>
+            </div>
+          </div>
+
+          <div id="mixerEmpty" class="empty-state">
+            <div class="empty-icon">🎛️</div>
+            <p>Your separated instrumental and vocal stems will appear here with synchronized playback, Mute/Solo controls, and one-click WAV/MP3 export.</p>
+          </div>
+
+          <div id="mixerActive" class="hidden">
+            <!-- Japanese Karaoke Vocal Guide -->
+            <div class="vocal-guide-box" id="vocalGuideBox">
+              <div class="vocal-guide-head">
+                <div class="vocal-guide-title">
+                  <span class="badge">Vocal Guide JP</span>
+                  <span class="mono small muted" id="vocalGuideStatus">Analyzing melody…</span>
+                </div>
+                <div class="vocal-guide-controls">
+                  <span class="mono small pill pill-muted" id="vocalGuideScore">Mic: OFF</span>
+                  <button class="btn btn-ghost btn-sm" id="btnToggleGuideMic" type="button">🎤 Mic</button>
+                  <button class="btn btn-ghost btn-sm" id="btnToggleGuideTone" type="button">🔔 Guide Tone</button>
+                  <button class="btn btn-ghost btn-sm" id="btnToggleVocalGuide" type="button">Hide</button>
+                </div>
+              </div>
+              <canvas id="vocalGuideCanvas" width="760" height="170"></canvas>
+            </div>
+
+            <!-- Waveform & Transport -->
+            <div class="transport-box">
+              <canvas id="mixerWaveform" width="760" height="84"></canvas>
+              <div class="transport-controls">
+                <button class="btn btn-icon" id="btnMixerPlay" title="Play / Pause">▶</button>
+                <button class="btn btn-ghost btn-sm" id="btnMixerStop">■ Stop</button>
+                <button class="btn btn-ghost btn-sm" id="btnMixerNext" title="Next track in folder">⏭ Next</button>
+                <span class="mono timecode" id="mixerTime">0:00 / 0:00</span>
+                <div class="spacer"></div>
+                <label class="inline-control checkbox-control">
+                  <input type="checkbox" id="chkAutoPlayNext" checked />
+                  <span>Auto-next</span>
+                </label>
+                <label class="inline-control">
+                  <span>Speed</span>
+                  <select id="mixerSpeed">
+                    <option value="0.75">0.75×</option>
+                    <option value="0.85">0.85×</option>
+                    <option value="1" selected>1.0×</option>
+                    <option value="1.15">1.15×</option>
+                    <option value="1.25">1.25×</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <!-- Stem Tracks -->
+            <div class="stem-list" id="stemList"></div>
+
+            <!-- Export Actions (Direct Download Links) -->
+            <div class="export-bar">
+              <a class="btn btn-primary btn-sm" id="btnDownloadInstWav" href="#" download>↓ Instrumental (.WAV)</a>
+              <a class="btn btn-secondary btn-sm" id="btnDownloadInstMp3" href="#" download>↓ Instrumental (.MP3)</a>
+              <a class="btn btn-ghost btn-sm" id="btnDownloadVocalsWav" href="#" download>↓ Vocals (.WAV)</a>
+              <button class="btn btn-ghost btn-sm" id="btnExportCustomMix" type="button">↓ Export Custom Mix</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Library / Karaoke Playlist Folders -->
+      <div class="card library-card">
+        <div class="card-head">
+          <div>
+            <h2>Processed Library &amp; Karaoke Folders</h2>
+            <p class="card-sub">Saved locally on disk (<code>storage/jobs</code>) — your songs &amp; folders remain after closing the browser.</p>
+          </div>
+          <div class="library-head-actions">
+            <button class="btn btn-primary btn-sm" id="btnPlayFolder" disabled>▶ Play Folder</button>
+            <button class="btn btn-secondary btn-sm" id="btnNewFolder">＋ New Folder</button>
+            <button class="btn btn-ghost btn-sm" id="btnRefreshJobs">↻ Refresh</button>
+          </div>
+        </div>
+
+        <div class="folder-bar" id="folderBar"></div>
+
+        <div class="folder-active-meta hidden" id="folderActiveMeta">
+          <span id="folderActiveName" class="mono"></span>
+          <div class="job-actions">
+            <button class="btn btn-ghost btn-sm" id="btnRenameFolder">✎ Rename</button>
+            <button class="btn btn-ghost btn-sm" id="btnDeleteFolder">🗑 Delete Folder</button>
+          </div>
+        </div>
+
+        <div id="jobsList" class="jobs-list">
+          <p class="muted">No tracks processed yet.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ TAB 2: LIVE TAB REDUCER ============ -->
+    <section class="tab-panel" id="panel-live">
+      <div class="live-grid">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Live Browser Tab Vocal Reducer</h2>
+              <p class="card-sub">Works in real time alongside YouTube Music in Chrome / Edge — zero downloading.</p>
+            </div>
+            <span class="pill pill-muted" id="liveStatePill">Idle</span>
+          </div>
+
+          <div class="callout info">
+            <strong>How to use with YouTube Music:</strong>
+            <ol class="steps-list">
+              <li>Open <a href="https://music.youtube.com" target="_blank" rel="noopener">YouTube Music</a> in another Chrome or Edge tab and start playing a song.</li>
+              <li>Click <strong>Capture Browser Tab</strong> below, pick that tab, and check <strong>“Also share tab audio”</strong>.</li>
+              <li><strong>Tip to avoid echo:</strong> Right-click the YouTube Music tab → <em>Mute site</em> (or enable the share dialog’s mute option) so you only hear the processed instrumental output from this app.</li>
+            </ol>
+          </div>
+
+          <div class="live-actions">
+            <button class="btn btn-primary" id="btnStartLiveCapture">🎙 Capture Browser Tab</button>
+            <button class="btn btn-danger hidden" id="btnStopLiveCapture">■ Stop Capture</button>
+            <label class="btn btn-secondary file-btn">
+              Load Local Test Audio
+              <input type="file" id="liveLocalFile" accept="audio/*" hidden />
+            </label>
+            <button class="btn btn-ghost" id="btnLiveBypass">A/B Bypass: OFF</button>
+          </div>
+
+          <div class="local-preview-bar hidden" id="liveLocalBar">
+            <span id="liveLocalName" class="mono"></span>
+            <audio id="liveLocalAudio" controls></audio>
+          </div>
+
+          <!-- Dual Spectrum Canvas -->
+          <div class="visualizer-wrap">
+            <div class="vis-legend">
+              <span><i class="swatch dim"></i> Original Spectrum</span>
+              <span><i class="swatch bright"></i> Processed Output</span>
+              <span class="mono" id="liveDbMeter">LVL: -∞ dB</span>
+            </div>
+            <canvas id="liveCanvas" width="840" height="200"></canvas>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Vocal Cancellation Rack</h2>
+            <span class="badge violet">Web Audio DSP</span>
+          </div>
+
+          <div class="preset-grid" id="livePresets">
+            <button class="chip active" data-live-preset="clean_karaoke">Clean Karaoke (Less Noise)</button>
+            <button class="chip" data-live-preset="karaoke_max">Karaoke Max (Strongest Cut)</button>
+            <button class="chip" data-live-preset="bass_safe">Bass-Safe</button>
+            <button class="chip" data-live-preset="vocal_solo">Vocal Solo</button>
+            <button class="chip" data-live-preset="bypass">Original</button>
+          </div>
+
+          <div class="rack-sliders">
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Center Vocal Cancel</span>
+                <span class="mono" id="liveCancelVal">90%</span>
+              </div>
+              <input type="range" id="liveCancel" min="0" max="100" value="90" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>De-Hiss / Noise Filter (Low-Pass)</span>
+                <span class="mono" id="liveDeHissVal">9500 Hz</span>
+              </div>
+              <input type="range" id="liveDeHiss" min="4500" max="16000" step="250" value="9500" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Bass Preserve Crossover</span>
+                <span class="mono" id="liveLowXoverVal">135 Hz</span>
+              </div>
+              <input type="range" id="liveLowXover" min="60" max="300" value="135" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>High Air Crossover</span>
+                <span class="mono" id="liveHighXoverVal">6800 Hz</span>
+              </div>
+              <input type="range" id="liveHighXover" min="3000" max="11000" step="100" value="6800" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Vocal Presence Notch (2.2 kHz)</span>
+                <span class="mono" id="liveNotchVal">-5 dB</span>
+              </div>
+              <input type="range" id="liveNotch" min="-18" max="6" value="-5" />
+            </div>
+
+            <div class="dual-row">
+              <div class="slider-row">
+                <div class="slider-label">
+                  <span>Bass Boost</span>
+                  <span class="mono" id="liveBassVal">+2.5 dB</span>
+                </div>
+                <input type="range" id="liveBass" min="-6" max="10" step="0.5" value="2.5" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-label">
+                  <span>Treble Air</span>
+                  <span class="mono" id="liveTrebleVal">-1.5 dB</span>
+                </div>
+                <input type="range" id="liveTreble" min="-6" max="10" step="0.5" value="-1.5" />
+              </div>
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Monitor Volume</span>
+                <span class="mono" id="liveVolVal">95%</span>
+              </div>
+              <input type="range" id="liveVol" min="0" max="150" value="95" />
+            </div>
+          </div>
+
+          <p class="hint">
+            Note: Real-time mid-side cancellation removes center-panned vocals cleanly on most stereo pop/rock tracks.
+            For studio-grade isolation on your own audio files, use the <strong>Local AI Studio</strong> tab.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ TAB 3: YOUTUBE MUSIC HUB ============ -->
+    <section class="tab-panel" id="panel-youtube">
+      <div class="yt-grid">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>YouTube Music Search & Playlists</h2>
+              <p class="card-sub">Metadata-only hub — search songs, inspect playlists, preview, and launch Live Tab Reducer.</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="btnToggleYtSettings">⚙ API Key</button>
+          </div>
+
+          <!-- Optional API Key Box -->
+          <div class="settings-box hidden" id="ytSettingsBox">
+            <p class="muted small">
+              Optional: Paste a <strong>YouTube Data API v3</strong> key to use the official Google API.
+              Without a key, the app uses <code>ytmusicapi</code> for metadata search when available.
+            </p>
+            <div class="input-row">
+              <input type="password" id="ytApiKeyInput" placeholder="AIzaSy…" />
+              <button class="btn btn-primary btn-sm" id="btnSaveYtKey">Save Key</button>
+              <button class="btn btn-ghost btn-sm" id="btnClearYtKey">Clear</button>
+            </div>
+          </div>
+
+          <!-- Search & Playlist Controls -->
+          <div class="yt-controls">
+            <form id="ytSearchForm" class="input-row">
+              <input type="text" id="ytSearchInput" placeholder="Search song or artist on YouTube Music…" />
+              <button class="btn btn-primary" type="submit">Search Songs</button>
+            </form>
+
+            <form id="ytPlaylistForm" class="input-row">
+              <input type="text" id="ytPlaylistInput" placeholder="Or paste a YouTube Music / YouTube playlist URL or ID…" />
+              <button class="btn btn-secondary" type="submit">Load Playlist</button>
+            </form>
+          </div>
+
+          <div id="ytResultsMeta" class="results-meta hidden"></div>
+          <div id="ytResults" class="track-list">
+            <div class="empty-state compact">
+              <p>Search for a song or paste a playlist link above. Results stay metadata-only (no stream downloading).</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="side-stack">
+          <!-- Preview Player -->
+          <div class="card">
+            <div class="card-head">
+              <h2>Preview Player</h2>
+              <button class="btn btn-ghost btn-sm" id="btnJumpToLive">Open Live Reducer →</button>
+            </div>
+            <div id="ytPlayerWrap" class="player-wrap">
+              <div class="empty-state compact">
+                <p>Select any song to preview here or open it directly in YouTube Music for Live Tab vocal reduction.</p>
+              </div>
+            </div>
+            <div id="ytNowPlaying" class="now-playing hidden"></div>
+          </div>
+
+          <!-- Saved Bookmarks -->
+          <div class="card">
+            <div class="card-head">
+              <h2>Saved Queue / Bookmarks</h2>
+              <span class="mono muted" id="bookmarkCount">0</span>
+            </div>
+            <div id="bookmarksList" class="track-list compact">
+              <p class="muted small">No saved tracks yet.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="/static/live-reducer.js"></script>
+  <script src="/static/vocal-guide.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .config import ALLOWED_EXTENSIONS, JOBS_DIR, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, STATIC_DIR
+from .separator import (
+    create_playlist,
+    create_upload_path,
+    delete_job,
+    delete_playlist,
+    detect_ai_capabilities,
+    encode_mp3,
+    get_job,
+    list_jobs,
+    list_playlists,
+    rename_playlist,
+    set_job_folder,
+    start_separation_job,
+)
+from .youtube_service import (
+    add_bookmark,
+    fetch_playlist,
+    get_youtube_status,
+    list_bookmarks,
+    remove_bookmark,
+    search_tracks,
+    set_youtube_api_key,
+)
+
+app = FastAPI(title="KaraokeSynth Studio", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class YouTubeSettingsBody(BaseModel):
+    api_key: str = ""
+
+
+class BookmarkBody(BaseModel):
+    video_id: str
+    title: str
+    artist: str = ""
+    album: str = ""
+    duration: str = ""
+    thumbnail: str = ""
+    source: str = "youtube"
+
+
+class PlaylistBody(BaseModel):
+    name: str
+
+
+class JobFolderBody(BaseModel):
+    folder_id: str | None = None
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "ai": detect_ai_capabilities(),
+        "youtube": get_youtube_status(),
+    }
+
+
+# ---------- Local Audio Separation API ----------
+
+
+@app.get("/api/jobs")
+def api_list_jobs() -> dict[str, Any]:
+    return {"jobs": list_jobs()}
+
+
+@app.get("/api/playlists")
+def api_list_playlists() -> dict[str, Any]:
+    return {"playlists": list_playlists()}
+
+
+@app.post("/api/playlists")
+def api_create_playlist(body: PlaylistBody) -> dict[str, Any]:
+    try:
+        item = create_playlist(body.name)
+        return {"playlist": item, "playlists": list_playlists()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.patch("/api/playlists/{playlist_id}")
+def api_rename_playlist(playlist_id: str, body: PlaylistBody) -> dict[str, Any]:
+    try:
+        item = rename_playlist(playlist_id, body.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not item:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    return {"playlist": item, "playlists": list_playlists()}
+
+
+@app.delete("/api/playlists/{playlist_id}")
+def api_delete_playlist(playlist_id: str) -> dict[str, Any]:
+    if not delete_playlist(playlist_id):
+        raise HTTPException(status_code=404, detail="Folder not found")
+    return {"deleted": True, "playlists": list_playlists()}
+
+
+@app.patch("/api/jobs/{job_id}/folder")
+def api_set_job_folder(job_id: str, body: JobFolderBody) -> dict[str, Any]:
+    try:
+        job = set_job_folder(job_id, body.folder_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+@app.get("/api/jobs/{job_id}")
+def api_get_job(job_id: str) -> dict[str, Any]:
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+@app.delete("/api/jobs/{job_id}")
+def api_delete_job(job_id: str) -> dict[str, Any]:
+    if not delete_job(job_id):
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {"deleted": True, "id": job_id}
+
+
+@app.post("/api/separate")
+async def api_separate(
+    file: UploadFile = File(...),
+    engine: str = Form("fast_dsp"),
+    mode: str = Form("2stems"),
+    model_name: str = Form("htdemucs"),
+    strength: float = Form(0.88),
+    low_cut_hz: float = Form(150.0),
+    high_cut_hz: float = Form(6500.0),
+    folder_id: str = Form(""),
+) -> dict[str, Any]:
+    filename = file.filename or "audio.wav"
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported format '{ext}'. Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
+        )
+
+    if engine not in {"fast_dsp", "demucs"}:
+        raise HTTPException(status_code=400, detail="engine must be 'fast_dsp' or 'demucs'")
+
+    if mode not in {"2stems", "4stems"}:
+        mode = "2stems"
+
+    if model_name not in {"htdemucs", "htdemucs_ft", "mdx_extra"}:
+        model_name = "htdemucs"
+
+    if engine == "demucs":
+        caps = detect_ai_capabilities()
+        if not caps["demucs_available"]:
+            raise HTTPException(
+                status_code=400,
+                detail="Demucs AI engine is not installed yet. Run install_ai.bat or switch to Fast DSP.",
+            )
+
+    upload_path = create_upload_path(filename)
+    total_bytes = 0
+    try:
+        with upload_path.open("wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                total_bytes += len(chunk)
+                if total_bytes > MAX_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File exceeds {MAX_UPLOAD_MB} MB upload limit.",
+                    )
+                out.write(chunk)
+    except HTTPException:
+        if upload_path.exists():
+            upload_path.unlink(missing_ok=True)
+        raise
+
+    if total_bytes == 0:
+        upload_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    job = start_separation_job(
+        original_filename=filename,
+        upload_path=upload_path,
+        engine=engine,
+        mode=mode,
+        model_name=model_name,
+        strength=max(0.1, min(1.0, strength)),
+        low_cut_hz=max(60.0, min(400.0, low_cut_hz)),
+        high_cut_hz=max(2000.0, min(12000.0, high_cut_hz)),
+        folder_id=folder_id or None,
+    )
+    return job
+
+
+@app.get("/api/jobs/{job_id}/stems/{stem_name}")
+def api_get_stem(
+    job_id: str,
+    stem_name: str,
+    format: str = Query("wav", pattern="^(wav|mp3)$"),
+    download: bool = Query(False),
+):
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    stem_file = job.get("stems", {}).get(stem_name)
+    if not stem_file:
+        raise HTTPException(status_code=404, detail=f"Stem '{stem_name}' not available")
+
+    job_dir = JOBS_DIR / job_id
+    wav_path = job_dir / stem_file
+    if not wav_path.exists():
+        raise HTTPException(status_code=404, detail="Stem file missing on disk")
+
+    safe_title = job.get("title", "track")
+    if format == "mp3":
+        mp3_path = job_dir / f"{stem_name}.mp3"
+        if not mp3_path.exists():
+            ok = encode_mp3(wav_path, mp3_path)
+            if not ok:
+                raise HTTPException(
+                    status_code=501,
+                    detail="MP3 export requires ffmpeg (install imageio-ffmpeg or system ffmpeg). Download WAV instead.",
+                )
+        headers = (
+            {"Content-Disposition": f'attachment; filename="{safe_title}_{stem_name}.mp3"'}
+            if download
+            else None
+        )
+        return FileResponse(mp3_path, media_type="audio/mpeg", headers=headers)
+
+    headers = (
+        {"Content-Disposition": f'attachment; filename="{safe_title}_{stem_name}.wav"'}
+        if download
+        else None
+    )
+    return FileResponse(wav_path, media_type="audio/wav", headers=headers)
+
+
+# ---------- YouTube Music Metadata Hub API ----------
+
+
+@app.get("/api/youtube/status")
+def api_youtube_status() -> dict[str, Any]:
+    return get_youtube_status()
+
+
+@app.post("/api/youtube/settings")
+def api_youtube_settings(body: YouTubeSettingsBody) -> dict[str, Any]:
+    set_youtube_api_key(body.api_key)
+    return get_youtube_status()
+
+
+@app.get("/api/youtube/search")
+def api_youtube_search(q: str = Query(..., min_length=1), limit: int = Query(12, ge=1, le=25)) -> dict[str, Any]:
+    try:
+        return search_tracks(q, limit=limit)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/youtube/playlist")
+def api_youtube_playlist(url: str = Query(..., min_length=3), limit: int = Query(50, ge=1, le=50)) -> dict[str, Any]:
+    try:
+        return fetch_playlist(url, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/youtube/bookmarks")
+def api_list_bookmarks() -> dict[str, Any]:
+    return {"bookmarks": list_bookmarks()}
+
+
+@app.post("/api/youtube/bookmarks")
+def api_add_bookmark(body: BookmarkBody) -> dict[str, Any]:
+    try:
+        return {"bookmarks": add_bookmark(body.model_dump())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/youtube/bookmarks/{video_id}")
+def api_remove_bookmark(video_id: str) -> dict[str, Any]:
+    return {"bookmarks": remove_bookmark(video_id)}
+
+
+# ---------- Static Frontend ----------
+
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/")
+def serve_index():
+    return FileResponse(STATIC_DIR / "index.html")
