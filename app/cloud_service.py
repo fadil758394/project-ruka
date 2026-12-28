@@ -39,9 +39,28 @@ def get_cloud_access_pin() -> str:
     return _get_env("CLOUD_ACCESS_PIN", "")
 
 
-def get_cloud_status() -> dict[str, Any]:
-    project_id = _get_env("FIREBASE_PROJECT_ID")
-    r2_ready = all(
+def _get_supabase_key() -> str:
+    return _get_env("SUPABASE_SECRET_KEY") or _get_env("SUPABASE_SERVICE_ROLE_KEY")
+
+
+def _supabase_auth_headers(extra: dict[str, str] | None = None) -> dict[str, str]:
+    key = _get_supabase_key()
+    headers = {"apikey": key}
+    # New sb_secret_* keys are opaque (not JWTs) and must be sent via apikey only;
+    # legacy service_role JWTs (eyJ...) still use Authorization: Bearer.
+    if key and not key.startswith("sb_"):
+        headers["Authorization"] = f"Bearer {key}"
+    if extra:
+        headers.update(extra)
+    return headers
+
+
+def _supabase_configured() -> bool:
+    return bool(_get_env("SUPABASE_URL") and _get_supabase_key())
+
+
+def _r2_configured() -> bool:
+    return all(
         bool(_get_env(k))
         for k in (
             "R2_ACCOUNT_ID",
@@ -51,10 +70,19 @@ def get_cloud_status() -> dict[str, Any]:
             "R2_PUBLIC_URL",
         )
     )
+
+
+def get_cloud_status() -> dict[str, Any]:
+    project_id = _get_env("FIREBASE_PROJECT_ID")
+    sb_ready = _supabase_configured()
+    r2_ready = _r2_configured()
     has_boto3 = importlib.util.find_spec("boto3") is not None
+    storage_backend = "supabase" if sb_ready else ("r2" if (r2_ready and has_boto3) else "none")
     return {
         "configured": bool(project_id),
-        "publish_configured": bool(project_id and r2_ready and has_boto3),
+        "publish_configured": bool(project_id and storage_backend != "none"),
+        "storage_backend": storage_backend,
+        "supabase_configured": sb_ready,
         "r2_configured": r2_ready,
         "has_boto3": has_boto3,
         "pin_required": bool(get_cloud_access_pin()),
@@ -160,16 +188,43 @@ def list_cloud_tracks() -> list[dict[str, Any]]:
     return tracks
 
 
+def _upload_to_supabase(local_file: Path, object_key: str) -> str:
+    base_url = _get_env("SUPABASE_URL").rstrip("/")
+    bucket = _get_env("SUPABASE_BUCKET", "ruka-stems")
+    upload_url = f"{base_url}/storage/v1/object/{bucket}/{object_key}"
+    headers = _supabase_auth_headers(
+        {
+            "Content-Type": "audio/mpeg",
+            "x-upsert": "true",
+        }
+    )
+    with httpx.Client(timeout=120.0) as client:
+        resp = client.post(upload_url, headers=headers, content=local_file.read_bytes())
+        resp.raise_for_status()
+    return f"{base_url}/storage/v1/object/public/{bucket}/{object_key}"
+
+
+def _delete_from_supabase(keys: list[str]) -> None:
+    base_url = _get_env("SUPABASE_URL").rstrip("/")
+    bucket = _get_env("SUPABASE_BUCKET", "ruka-stems")
+    if not (base_url and _get_supabase_key()):
+        return
+    headers = _supabase_auth_headers()
+    with httpx.Client(timeout=20.0) as client:
+        client.request(
+            "DELETE",
+            f"{base_url}/storage/v1/object/{bucket}",
+            headers=headers,
+            json={"prefixes": keys},
+        )
+
+
 def _get_r2_client():
     import boto3  # type: ignore
 
     account_id = _get_env("R2_ACCOUNT_ID")
     access_key = _get_env("R2_ACCESS_KEY_ID")
     secret_key = _get_env("R2_SECRET_ACCESS_KEY")
-    if not (account_id and access_key and secret_key):
-        raise RuntimeError(
-            "Cloudflare R2 belum dikonfigurasi di .env (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY)."
-        )
     return boto3.client(
         "s3",
         endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com",
@@ -179,25 +234,43 @@ def _get_r2_client():
     )
 
 
+def _upload_to_r2(local_file: Path, object_key: str) -> str:
+    if importlib.util.find_spec("boto3") is None:
+        raise RuntimeError(
+            "boto3 belum terpasang di .venv. Jalankan: .venv\\Scripts\\python.exe -m pip install boto3"
+        )
+    bucket = _get_env("R2_BUCKET_NAME")
+    public_url = _get_env("R2_PUBLIC_URL").rstrip("/")
+    s3 = _get_r2_client()
+    s3.upload_file(
+        str(local_file),
+        bucket,
+        object_key,
+        ExtraArgs={"ContentType": "audio/mpeg", "CacheControl": "public, max-age=31536000"},
+    )
+    return f"{public_url}/{object_key}"
+
+
+def _upload_stem(local_file: Path, object_key: str) -> str:
+    if _supabase_configured():
+        return _upload_to_supabase(local_file, object_key)
+    if _r2_configured():
+        return _upload_to_r2(local_file, object_key)
+    raise RuntimeError(
+        "Storage audio belum dikonfigurasi. Isi SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (gratis tanpa kartu kredit) atau kunci R2 di .env."
+    )
+
+
 def publish_job_to_cloud(
     job: dict[str, Any],
     job_dir: Path,
     lrc_text: str = "",
     folder_name: str = "",
 ) -> dict[str, Any]:
-    """Encode stems to MP3, upload to Cloudflare R2, and publish track metadata to Firestore."""
+    """Encode stems to MP3, upload to Supabase Storage (or Cloudflare R2), and save metadata to Firestore."""
     project_id = _get_env("FIREBASE_PROJECT_ID")
-    bucket = _get_env("R2_BUCKET_NAME")
-    public_url = _get_env("R2_PUBLIC_URL").rstrip("/")
-    if not (project_id and bucket and public_url):
-        raise RuntimeError(
-            "Lengkapi FIREBASE_PROJECT_ID, R2_BUCKET_NAME, dan R2_PUBLIC_URL di .env sebelum publish."
-        )
-
-    if importlib.util.find_spec("boto3") is None:
-        raise RuntimeError(
-            "boto3 belum terpasang di .venv. Jalankan: .venv\\Scripts\\python.exe -m pip install boto3 google-auth"
-        )
+    if not project_id:
+        raise RuntimeError("Lengkapi FIREBASE_PROJECT_ID di .env sebelum publish.")
 
     job_id = str(job["id"])
     stems = job.get("stems") or {}
@@ -205,7 +278,6 @@ def publish_job_to_cloud(
     if not inst_wav or not inst_wav.exists():
         raise RuntimeError("Instrumental stem file not found on disk.")
 
-    # Encode to compact MP3 (192k) for fast streaming on web & mobile
     inst_mp3 = job_dir / "instrumental.mp3"
     if not inst_mp3.exists():
         if not encode_mp3(inst_wav, inst_mp3, bitrate="192k"):
@@ -221,33 +293,16 @@ def publish_job_to_cloud(
             if cand.exists():
                 voc_mp3 = cand
 
-    # Read disk lyrics.lrc if not explicitly supplied
     clean_lrc = (lrc_text or "").strip()
     if not clean_lrc:
         disk_lrc = job_dir / "lyrics.lrc"
         if disk_lrc.exists():
             clean_lrc = disk_lrc.read_text(encoding="utf-8", errors="ignore").strip()
 
-    s3 = _get_r2_client()
-    inst_key = f"tracks/{job_id}/instrumental.mp3"
-    s3.upload_file(
-        str(inst_mp3),
-        bucket,
-        inst_key,
-        ExtraArgs={"ContentType": "audio/mpeg", "CacheControl": "public, max-age=31536000"},
-    )
-    inst_url = f"{public_url}/{inst_key}"
-
+    inst_url = _upload_stem(inst_mp3, f"tracks/{job_id}/instrumental.mp3")
     voc_url = ""
     if voc_mp3 and voc_mp3.exists():
-        voc_key = f"tracks/{job_id}/vocals.mp3"
-        s3.upload_file(
-            str(voc_mp3),
-            bucket,
-            voc_key,
-            ExtraArgs={"ContentType": "audio/mpeg", "CacheControl": "public, max-age=31536000"},
-        )
-        voc_url = f"{public_url}/{voc_key}"
+        voc_url = _upload_stem(voc_mp3, f"tracks/{job_id}/vocals.mp3")
 
     track_doc = {
         "title": str(job.get("title") or "Untitled"),
@@ -276,7 +331,7 @@ def publish_job_to_cloud(
 
 
 def delete_cloud_track(track_id: str) -> bool:
-    """Remove track metadata from Firestore and delete its MP3 stems from Cloudflare R2."""
+    """Remove track metadata from Firestore and delete its MP3 stems from Supabase Storage or R2."""
     project_id = _get_env("FIREBASE_PROJECT_ID")
     if not project_id:
         raise RuntimeError("FIREBASE_PROJECT_ID belum dikonfigurasi.")
@@ -288,12 +343,18 @@ def delete_cloud_track(track_id: str) -> bool:
         if resp.status_code not in (200, 204, 404):
             resp.raise_for_status()
 
-    bucket = _get_env("R2_BUCKET_NAME")
-    if bucket and importlib.util.find_spec("boto3") is not None:
+    keys = [f"tracks/{track_id}/instrumental.mp3", f"tracks/{track_id}/vocals.mp3"]
+    if _supabase_configured():
+        try:
+            _delete_from_supabase(keys)
+        except Exception:
+            pass
+    elif _r2_configured() and importlib.util.find_spec("boto3") is not None:
         try:
             s3 = _get_r2_client()
-            for stem in ("instrumental.mp3", "vocals.mp3"):
-                s3.delete_object(Bucket=bucket, Key=f"tracks/{track_id}/{stem}")
+            bucket = _get_env("R2_BUCKET_NAME")
+            for k in keys:
+                s3.delete_object(Bucket=bucket, Key=k)
         except Exception:
             pass
 
