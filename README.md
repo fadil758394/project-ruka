@@ -15,7 +15,7 @@ A hybrid **Vocal-to-Instrumental & Japanese Karaoke Studio** built with **FastAP
    - Presets (`Clean Karaoke`, `Karaoke Max`, `Bass-Safe`, `Vocal Solo`, `Original`)
    - Instant A/B bypass and 60 FPS dual-spectrum FFT visualizer
 
-3. **YouTube Music Hub (Metadata-Only)** — Search songs, load playlist metadata from a URL/ID, save a queue of bookmarks, preview embeds, and launch tracks in YouTube Music for live reduction. Uses an optional **YouTube Data API v3** key (`.env` or localhost Settings button) or falls back to `ytmusicapi` metadata search.
+3. **YouTube Music Hub** — Search songs, load playlist metadata from a URL/ID, save a queue of bookmarks, preview embeds, launch tracks in YouTube Music for live reduction, and download authorized tracks as MP3 when running locally. Uses an optional **YouTube Data API v3** key (`.env` or localhost Settings button) or falls back to `ytmusicapi` metadata search.
 
 ## Quick Start (Windows)
 

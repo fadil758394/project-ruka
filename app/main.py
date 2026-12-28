@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -26,6 +27,7 @@ from .separator import (
 )
 from .youtube_service import (
     add_bookmark,
+    download_youtube_mp3,
     fetch_playlist,
     get_youtube_status,
     list_bookmarks,
@@ -321,6 +323,35 @@ def api_youtube_playlist(url: str = Query(..., min_length=3), limit: int = Query
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/youtube/download/{video_id}")
+def api_youtube_download(
+    video_id: str,
+    background_tasks: BackgroundTasks,
+) -> FileResponse:
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=501,
+            detail="YouTube MP3 download is available only on the local/persistent server.",
+        )
+    try:
+        result = download_youtube_mp3(video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    background_tasks.add_task(
+        shutil.rmtree,
+        result["temp_dir"],
+        True,
+    )
+    return FileResponse(
+        result["path"],
+        media_type="audio/mpeg",
+        filename=result["download_name"],
+    )
 
 
 @app.get("/api/youtube/bookmarks")

@@ -152,6 +152,10 @@
         ytPill.textContent = "YT Hub: Setup Needed";
         ytPill.className = "pill pill-warn";
       }
+      if (data.youtube?.download_available) {
+        ytPill.textContent = "YT Hub: MP3 Ready";
+        ytPill.className = "pill pill-ok";
+      }
 
       const isVercel = Boolean(data.deployment?.is_vercel);
       const canEditKey = data.deployment?.can_edit_api_key !== false;
@@ -1460,6 +1464,7 @@
             <div class="track-actions">
               <button class="btn btn-primary btn-sm" data-preview="${idx}">▶</button>
               <a class="btn btn-secondary btn-sm" href="${escapeHtml(t.yt_music_url)}" target="_blank" rel="noopener" title="Open in YouTube Music">YT Music</a>
+              <a class="btn btn-ghost btn-sm" href="${escapeHtml(apiUrl(`/api/youtube/download/${encodeURIComponent(t.video_id)}`))}" title="Download authorized YouTube audio as MP3" data-download-mp3>MP3 ↓</a>
               ${
                 isBookmarks
                   ? `<button class="btn btn-ghost btn-sm" data-unsave="${escapeHtml(t.video_id)}">✕</button>`
@@ -1525,7 +1530,10 @@
         <strong>${escapeHtml(track.title)}</strong>
         <span class="muted"> · ${escapeHtml(track.artist || "")}</span>
       </div>
-      <a href="${escapeHtml(track.yt_music_url)}" target="_blank" rel="noopener">Open in YouTube Music ↗</a>
+      <div class="track-actions">
+        <a class="btn btn-ghost btn-sm" href="${escapeHtml(apiUrl(`/api/youtube/download/${encodeURIComponent(track.video_id)}`))}" title="Download authorized YouTube audio as MP3" data-download-mp3>MP3 ↓</a>
+        <a href="${escapeHtml(track.yt_music_url)}" target="_blank" rel="noopener">Open in YouTube Music ↗</a>
+      </div>
     `;
   }
 

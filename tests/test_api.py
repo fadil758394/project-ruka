@@ -69,3 +69,9 @@ def test_vercel_mode_blocks_upload_and_api_key_mutation(monkeypatch):
 
     key_res = client.post("/api/youtube/settings", json={"api_key": "fake-key"})
     assert key_res.status_code == 403
+
+
+def test_youtube_download_rejects_invalid_video_id():
+    res = client.get("/api/youtube/download/not-a-video-id")
+    assert res.status_code == 400
+    assert "Invalid YouTube video ID" in res.json()["detail"]

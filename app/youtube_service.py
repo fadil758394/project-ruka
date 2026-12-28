@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import tempfile
 import threading
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -50,11 +54,23 @@ def get_youtube_status() -> dict[str, Any]:
         has_ytmusicapi = True
     except Exception:
         pass
+    has_yt_dlp = False
+    try:
+        import yt_dlp  # noqa: F401
+
+        has_yt_dlp = True
+    except Exception:
+        pass
+    from .separator import get_ffmpeg_binary
+
+    download_available = has_yt_dlp and get_ffmpeg_binary() is not None
     return {
         "has_api_key": bool(api_key),
         "has_ytmusicapi": has_ytmusicapi,
+        "has_yt_dlp": has_yt_dlp,
+        "download_available": download_available,
         "mode": "youtube_data_api_v3" if api_key else ("ytmusicapi" if has_ytmusicapi else "unconfigured"),
-        "metadata_only": True,
+        "metadata_only": not download_available,
     }
 
 
@@ -351,3 +367,67 @@ def remove_bookmark(video_id: str) -> list[dict[str, Any]]:
         bookmarks = [b for b in (raw if isinstance(raw, list) else []) if b.get("video_id") != video_id]
         _save_json(BOOKMARKS_FILE, bookmarks)
     return bookmarks
+
+
+def download_youtube_mp3(video_id: str) -> dict[str, Any]:
+    video_id = str(video_id or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        raise ValueError("Invalid YouTube video ID.")
+
+    try:
+        import yt_dlp
+    except Exception as exc:
+        raise RuntimeError("yt-dlp is not installed.") from exc
+
+    from .separator import get_ffmpeg_binary
+
+    ffmpeg = get_ffmpeg_binary()
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg is required for MP3 conversion.")
+
+    temp_dir = tempfile.mkdtemp(prefix="ruka-youtube-")
+    output_template = os.path.join(temp_dir, "%(title)s [%(id)s].%(ext)s")
+    opts = {
+        "format": "bestaudio/best",
+        "outtmpl": output_template,
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "ffmpeg_location": ffmpeg,
+        "postprocessors": [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
+            }
+        ],
+    }
+
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(
+                f"https://www.youtube.com/watch?v={video_id}",
+                download=True,
+            )
+            title = str(info.get("title") or video_id)
+    except Exception as exc:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise RuntimeError(f"YouTube audio download failed: {exc}") from exc
+
+    mp3_files = [
+        path
+        for path in Path(temp_dir).glob("*.mp3")
+        if path.is_file()
+    ]
+    if not mp3_files:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise RuntimeError("MP3 conversion finished without a usable output file.")
+
+    mp3_path = mp3_files[0]
+    safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .") or video_id
+    download_name = f"{safe_title}.mp3"
+    return {
+        "path": mp3_path,
+        "temp_dir": temp_dir,
+        "download_name": download_name,
+    }
