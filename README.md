@@ -55,12 +55,18 @@ When deployed on Vercel (`IS_VERCEL=True`), **Local AI Studio** file upload/sepa
 
 ## Windows installer (x64)
 
-Run Project-Ruka-Setup.exe and open **Project Ruka** from Start. The console
-starts a local server at http://127.0.0.1:8000 and opens your default browser.
-Keep the console open while using the studio. Press Ctrl+C to quit before
-updating or uninstalling. If port 8000 is occupied, close the other instance.
+Run Project-Ruka-Setup.exe and leave **Create a Project Ruka Studio desktop
+shortcut** checked. Double-click **Project Ruka Studio**, or choose **Project
+Ruka** from Start. The v0.3 desktop window uses Microsoft Edge WebView2.
+It starts the local studio automatically. Wait for active jobs to finish before
+closing the window. Closing stops the server it started. If a studio was
+already running on port 8000, it stays running.
 
-The v0.2 installer includes offline Fast DSP. Leave **Download AI engines**
+For browser tab capture or if WebView2 is unavailable, choose **Project Ruka
+Browser** from Start. Keep that console open and press Ctrl+C to stop it.
+Close both modes before updating or uninstalling.
+
+The installer includes offline Fast DSP. Leave **Download AI engines**
 checked to install Demucs, Whisper and RVC in a private Python environment.
 Allow several GB for downloads and additional space for caches and models.
 Setup checks NVIDIA memory, compute capability and driver version, then tests

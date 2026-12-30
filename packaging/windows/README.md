@@ -24,6 +24,17 @@ Push-Location "$env:LOCALAPPDATA\Programs\Project Ruka"
 try { & .\runtime\python.exe -B $test } finally { Pop-Location }
 ```
 
-Check the Start shortcut manually and uninstall via Windows Settings.
+Check the desktop window with WebView2 installed and port 18762 free.
+From the installed folder, run
+
+```powershell
+$p = Start-Process -FilePath .\runtime\pythonw.exe -ArgumentList '-B desktop.pyw --check' -PassThru -Wait
+Get-Content .\desktop-check.log
+if ($p.ExitCode) { throw "Desktop test failed" }
+```
+
+Confirm that the log shows the expected interpreter, Studio loaded and
+Server stopped True. Repeat with the AI environment installed. Check the
+Start and desktop shortcuts manually and uninstall via Windows Settings.
 Before public distribution review third-party redistribution terms, including
 the bundled FFmpeg binary, and sign the installer. Keep build output out of Git.
