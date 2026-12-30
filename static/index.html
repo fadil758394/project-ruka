@@ -343,6 +343,58 @@
               <a class="btn btn-ghost btn-sm" id="btnDownloadVocalsWav" href="#" download>↓ Vocals (.WAV)</a>
               <button class="btn btn-ghost btn-sm" id="btnExportCustomMix" type="button">↓ Export Custom Mix</button>
             </div>
+
+            <!-- RVC Anime/Game Voice Cover Panel -->
+            <div class="rvc-panel" id="rvcPanel" style="margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08);">
+              <div class="card-head" style="margin-bottom: 10px;">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <strong>🎙️ RVC Voice Cover (Anime / Game)</strong>
+                  <span class="pill pill-muted small" id="rvcStatusBadge">Checking…</span>
+                </div>
+                <button class="btn btn-ghost btn-sm" id="btnToggleRvcImport" type="button">＋ Tambah Model</button>
+              </div>
+
+              <!-- Import Model Box (URL / Upload .zip/.pth) -->
+              <div id="rvcImportBox" class="hidden" style="margin-bottom: 12px; padding: 10px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
+                <div class="input-row" style="margin-bottom: 8px;">
+                  <input type="text" id="rvcModelNameInput" placeholder="Nama karakter (misal: Furina, Miku, Raiden)" />
+                </div>
+                <div class="input-row" style="margin-bottom: 8px;">
+                  <input type="url" id="rvcModelUrlInput" placeholder="URL .zip / .pth (Hugging Face, Google Drive, direct link)" />
+                  <button class="btn btn-primary btn-sm" id="btnImportRvcUrl" type="button">Import URL</button>
+                </div>
+                <div class="input-row" style="align-items:center;">
+                  <input type="file" id="rvcModelFileInput" accept=".zip,.pth" style="flex:1;" />
+                  <button class="btn btn-secondary btn-sm" id="btnUploadRvcFile" type="button">Upload .zip/.pth</button>
+                </div>
+              </div>
+
+              <!-- RVC Inference Controls -->
+              <div class="input-row" style="margin-bottom: 8px; flex-wrap: wrap;">
+                <select id="rvcModelSelect" style="flex:1; min-width: 180px;">
+                  <option value="">Belum ada model RVC (klik ＋ Tambah Model)</option>
+                </select>
+                <button class="btn btn-ghost btn-sm" id="btnDeleteRvcModel" type="button" title="Hapus model terpilih">🗑</button>
+                <button class="btn btn-primary btn-sm" id="btnRunRvcCover" type="button">✨ Generate AI Cover</button>
+              </div>
+
+              <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; font-size:12px;">
+                <label style="display:flex; align-items:center; gap:6px;">
+                  <span>Pitch:</span>
+                  <button class="btn btn-ghost btn-sm" type="button" data-rvc-pitch="-12">-12</button>
+                  <button class="btn btn-ghost btn-sm" type="button" data-rvc-pitch="0">0</button>
+                  <button class="btn btn-ghost btn-sm" type="button" data-rvc-pitch="12">+12</button>
+                  <input type="range" id="rvcPitchSlider" min="-12" max="12" step="1" value="0" style="width:90px;" />
+                  <span class="mono" id="rvcPitchVal">0 st</span>
+                </label>
+                <label style="display:flex; align-items:center; gap:6px;">
+                  <span>Index:</span>
+                  <input type="range" id="rvcIndexSlider" min="0" max="1" step="0.05" value="0.75" style="width:80px;" />
+                  <span class="mono" id="rvcIndexVal">0.75</span>
+                </label>
+                <span class="muted small" id="rvcRunStatus"></span>
+              </div>
+            </div>
           </div>
         </div>
       </div>

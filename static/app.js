@@ -2254,7 +2254,7 @@
     syncBackendUI();
     const ok = await loadHealth(2);
     if (ok) {
-      await Promise.all([loadPlaylists(), loadJobs(), loadBookmarks()]);
+      await Promise.all([loadPlaylists(), loadJobs(), loadBookmarks(), loadRvcModels()]);
       if ($("backendConfigBar")) $("backendConfigBar").classList.add("hidden");
       toast(
         backendBaseUrl ? `Connected to ${backendBaseUrl}` : "Reset ke server bawaan",
@@ -2580,13 +2580,217 @@
     $("cloudFolderFilter").addEventListener("change", renderCloudTracks);
   }
 
+  // ---------- RVC Anime/Game Voice Cover ----------
+  let rvcModels = [];
+
+  function renderRvcModels() {
+    const sel = $("rvcModelSelect");
+    const badge = $("rvcStatusBadge");
+    if (!sel) return;
+    const prev = sel.value;
+    if (!rvcModels.length) {
+      sel.innerHTML = `<option value="">Belum ada model RVC (klik ＋ Tambah Model)</option>`;
+    } else {
+      sel.innerHTML = rvcModels
+        .map(
+          (m) =>
+            `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${m.size_mb} MB${m.index_file ? " · +index" : ""})</option>`
+        )
+        .join("");
+      if (prev && rvcModels.some((m) => m.id === prev)) sel.value = prev;
+    }
+    if (badge) {
+      const avail = Boolean(healthState.rvc?.available);
+      if (healthState.deployment?.is_vercel) {
+        badge.textContent = "Butuh GPU Backend";
+        badge.className = "pill pill-warn small";
+      } else if (avail) {
+        badge.textContent = `RVC Ready (${rvcModels.length} model)`;
+        badge.className = "pill pill-ok small";
+      } else {
+        badge.textContent = "rvc-python belum terpasang";
+        badge.className = "pill pill-warn small";
+      }
+    }
+  }
+
+  async function loadRvcModels() {
+    try {
+      const res = await fetch(apiUrl("/api/rvc/models"));
+      if (!res.ok) return;
+      const data = await res.json();
+      rvcModels = data.models || [];
+      if (healthState) {
+        healthState.rvc = {
+          available: Boolean(data.available),
+          models_count: rvcModels.length,
+        };
+      }
+      renderRvcModels();
+    } catch (_) {
+      renderRvcModels();
+    }
+  }
+
+  if ($("btnToggleRvcImport")) {
+    $("btnToggleRvcImport").addEventListener("click", () => {
+      $("rvcImportBox").classList.toggle("hidden");
+    });
+  }
+
+  if ($("rvcPitchSlider")) {
+    $("rvcPitchSlider").addEventListener("input", () => {
+      const v = Number($("rvcPitchSlider").value);
+      $("rvcPitchVal").textContent = `${v > 0 ? `+${v}` : v} st`;
+    });
+  }
+  document.querySelectorAll("[data-rvc-pitch]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const v = Number(btn.dataset.rvcPitch);
+      if ($("rvcPitchSlider")) {
+        $("rvcPitchSlider").value = String(v);
+        $("rvcPitchVal").textContent = `${v > 0 ? `+${v}` : v} st`;
+      }
+    });
+  });
+  if ($("rvcIndexSlider")) {
+    $("rvcIndexSlider").addEventListener("input", () => {
+      $("rvcIndexVal").textContent = Number($("rvcIndexSlider").value).toFixed(2);
+    });
+  }
+
+  if ($("btnImportRvcUrl")) {
+    $("btnImportRvcUrl").addEventListener("click", async () => {
+      const name = ($("rvcModelNameInput").value || "").trim();
+      const url = ($("rvcModelUrlInput").value || "").trim();
+      if (!url) return toast("Masukkan URL .zip atau .pth model RVC dulu.", "error");
+      const btn = $("btnImportRvcUrl");
+      btn.disabled = true;
+      btn.textContent = "Mengunduh…";
+      try {
+        const res = await fetch(apiUrl("/api/rvc/models/import-url"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: name || "Anime Voice", url }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Gagal mengimpor model RVC");
+        rvcModels = data.models || [];
+        renderRvcModels();
+        if (data.model?.id) $("rvcModelSelect").value = data.model.id;
+        $("rvcModelNameInput").value = "";
+        $("rvcModelUrlInput").value = "";
+        $("rvcImportBox").classList.add("hidden");
+        toast(`Model RVC siap: ${data.model?.name || "OK"}`, "success");
+      } catch (err) {
+        toast(err.message || "Gagal import URL model RVC", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Import URL";
+      }
+    });
+  }
+
+  if ($("btnUploadRvcFile")) {
+    $("btnUploadRvcFile").addEventListener("click", async () => {
+      const fileInput = $("rvcModelFileInput");
+      const file = fileInput?.files?.[0];
+      if (!file) return toast("Pilih file .zip atau .pth dulu.", "error");
+      const name = ($("rvcModelNameInput").value || "").trim();
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("name", name);
+      const btn = $("btnUploadRvcFile");
+      btn.disabled = true;
+      btn.textContent = "Uploading…";
+      try {
+        const res = await fetch(apiUrl("/api/rvc/models/upload"), { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Gagal upload model RVC");
+        rvcModels = data.models || [];
+        renderRvcModels();
+        if (data.model?.id) $("rvcModelSelect").value = data.model.id;
+        fileInput.value = "";
+        $("rvcModelNameInput").value = "";
+        $("rvcImportBox").classList.add("hidden");
+        toast(`Model RVC terpasang: ${data.model?.name || "OK"}`, "success");
+      } catch (err) {
+        toast(err.message || "Gagal upload model RVC", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Upload .zip/.pth";
+      }
+    });
+  }
+
+  if ($("btnDeleteRvcModel")) {
+    $("btnDeleteRvcModel").addEventListener("click", async () => {
+      const modelId = $("rvcModelSelect").value;
+      if (!modelId) return;
+      if (!window.confirm(`Hapus model RVC "${modelId}"?`)) return;
+      try {
+        const res = await fetch(apiUrl(`/api/rvc/models/${encodeURIComponent(modelId)}`), {
+          method: "DELETE",
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Gagal menghapus model");
+        rvcModels = data.models || [];
+        renderRvcModels();
+        toast("Model RVC dihapus.", "success");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  }
+
+  if ($("btnRunRvcCover")) {
+    $("btnRunRvcCover").addEventListener("click", async () => {
+      if (!currentJob || !currentJob.id) {
+        return toast("Buka track hasil separasi Demucs di Mixer dulu.", "error");
+      }
+      const modelId = $("rvcModelSelect").value;
+      if (!modelId) {
+        return toast("Pilih atau tambah model RVC terlebih dahulu.", "error");
+      }
+      const btn = $("btnRunRvcCover");
+      const statusEl = $("rvcRunStatus");
+      btn.disabled = true;
+      btn.textContent = "⏳ Memproses RVC…";
+      if (statusEl) statusEl.textContent = "Mengonversi vokal dengan GPU… (±15–40 detik)";
+      try {
+        const res = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(currentJob.id)}/rvc`), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model_id: modelId,
+            f0_up_key: Number($("rvcPitchSlider")?.value || 0),
+            f0_method: "rmvpe",
+            index_rate: Number($("rvcIndexSlider")?.value || 0.75),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Konversi RVC gagal");
+        toast(`AI Cover selesai! (${data.job?.rvc?.model_name || modelId})`, "success");
+        if (statusEl) statusEl.textContent = `✅ Selesai (${data.job?.rvc?.model_name || modelId})`;
+        await loadJobs();
+        if (data.job) await openJobInMixer(data.job);
+      } catch (err) {
+        toast(err.message || "Gagal membuat AI Cover RVC", "error");
+        if (statusEl) statusEl.textContent = `❌ ${err.message || "Error"}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "✨ Generate AI Cover";
+      }
+    });
+  }
+
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 
   // ---------- Boot ----------
   syncLiveSliderLabels();
-  loadHealth();
+  loadHealth().then(() => loadRvcModels());
   loadPlaylists();
   loadJobs();
   loadBookmarks();

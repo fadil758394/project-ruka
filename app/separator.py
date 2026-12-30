@@ -242,6 +242,26 @@ def _update_job(job_id: str, **updates: Any) -> None:
     _save_jobs_index()
 
 
+def add_job_stems(
+    job_id: str,
+    new_stems: dict[str, str],
+    rvc_meta: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    with _JOBS_LOCK:
+        job = _JOBS.get(job_id)
+        if not job:
+            return None
+        merged = dict(job.get("stems") or {})
+        merged.update(new_stems)
+        job["stems"] = merged
+        if rvc_meta is not None:
+            job["rvc"] = rvc_meta
+        job["updated_at"] = _now_iso()
+        snapshot = dict(job)
+    _save_jobs_index()
+    return snapshot
+
+
 def _safe_stem_name(name: str) -> str:
     cleaned = re.sub(r"[^\w\-. ]+", "_", name).strip(" ._")
     return cleaned[:80] or "track"

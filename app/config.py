@@ -13,6 +13,11 @@ STORAGE_DIR = (
 )
 UPLOADS_DIR = STORAGE_DIR / "uploads"
 JOBS_DIR = STORAGE_DIR / "jobs"
+RVC_MODELS_DIR = (
+    Path(os.environ["RVC_MODELS_DIR"]).expanduser()
+    if os.environ.get("RVC_MODELS_DIR", "").strip()
+    else STORAGE_DIR / "rvc_models"
+)
 JOBS_INDEX_FILE = STORAGE_DIR / "jobs.json"
 PLAYLISTS_FILE = STORAGE_DIR / "playlists.json"
 BOOKMARKS_FILE = STORAGE_DIR / "bookmarks.json"
@@ -22,7 +27,7 @@ ALLOWED_EXTENSIONS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aac", ".wma", "
 MAX_UPLOAD_MB = 250
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 
-for _d in (STORAGE_DIR, UPLOADS_DIR, JOBS_DIR):
+for _d in (STORAGE_DIR, UPLOADS_DIR, JOBS_DIR, RVC_MODELS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 

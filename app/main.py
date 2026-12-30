@@ -49,6 +49,14 @@ from .youtube_service import (
     search_tracks,
     set_youtube_api_key,
 )
+from app.rvc_service import (
+    delete_rvc_model,
+    detect_rvc_capabilities,
+    import_rvc_model_from_upload,
+    import_rvc_model_from_url,
+    list_rvc_models,
+    run_rvc_voice_cover,
+)
 
 app = FastAPI(title="PROJECT RUKA", version="1.1.0")
 
@@ -139,6 +147,7 @@ def health(request: Request) -> dict[str, Any]:
     return {
         "status": "ok",
         "ai": {**detect_ai_capabilities(), "whisper_available": detect_whisper_available()},
+        "rvc": detect_rvc_capabilities(),
         "youtube": get_youtube_status(),
         "cloud": get_cloud_status(),
         "deployment": {
@@ -465,6 +474,94 @@ def api_youtube_separate(body: YouTubeSeparateBody) -> dict[str, Any]:
         high_cut_hz=max(2000.0, min(12000.0, body.high_cut_hz)),
         folder_id=body.folder_id or None,
     )
+
+
+# ---------- RVC Voice Cover API ----------
+
+
+class RvcImportUrlBody(BaseModel):
+    name: str
+    url: str
+
+
+class RvcConvertBody(BaseModel):
+    model_id: str
+    f0_up_key: int = 0
+    f0_method: str = "rmvpe"
+    index_rate: float = 0.75
+
+
+@app.get("/api/rvc/models")
+def api_list_rvc_models() -> dict[str, Any]:
+    return {
+        "models": list_rvc_models(),
+        **detect_rvc_capabilities(),
+    }
+
+
+@app.post("/api/rvc/models/import-url")
+def api_import_rvc_url(body: RvcImportUrlBody) -> dict[str, Any]:
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=501,
+            detail="Import model RVC hanya tersedia di backend GPU (Google Colab / PC lokal).",
+        )
+    try:
+        model = import_rvc_model_from_url(body.name, body.url)
+        return {"model": model, "models": list_rvc_models()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/rvc/models/upload")
+async def api_upload_rvc_model(
+    file: UploadFile = File(...),
+    name: str = Form(""),
+) -> dict[str, Any]:
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=501,
+            detail="Upload model RVC hanya tersedia di backend GPU (Google Colab / PC lokal).",
+        )
+    content = await file.read()
+    try:
+        model = import_rvc_model_from_upload(name, file.filename or "model.zip", content)
+        return {"model": model, "models": list_rvc_models()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.delete("/api/rvc/models/{model_id}")
+def api_delete_rvc_model(model_id: str) -> dict[str, Any]:
+    if not delete_rvc_model(model_id):
+        raise HTTPException(status_code=404, detail="RVC model not found")
+    return {"deleted": True, "models": list_rvc_models()}
+
+
+@app.post("/api/jobs/{job_id}/rvc")
+def api_run_rvc_cover(job_id: str, body: RvcConvertBody) -> dict[str, Any]:
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=501,
+            detail="Konversi RVC hanya tersedia di backend GPU (Google Colab / PC lokal).",
+        )
+    try:
+        updated_job = run_rvc_voice_cover(
+            job_id=job_id,
+            model_id=body.model_id,
+            f0_up_key=body.f0_up_key,
+            f0_method=body.f0_method,
+            index_rate=body.index_rate,
+        )
+        return {"job": updated_job}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @app.get("/api/youtube/bookmarks")
