@@ -1,0 +1,36 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - packaging/windows/**
+      - .github/workflows/windows-installer.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Build standalone installer
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --version=6.7.4 -y --no-progress
+            if ($LASTEXITCODE) { throw "Compiler installation failed" }
+          }
+          .\packaging\windows\build.ps1 -Compiler $compiler
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Project-Ruka-Windows-x64
+          path: outputs/release/Project-Ruka-Setup.exe
+          if-no-files-found: error

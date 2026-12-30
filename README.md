@@ -52,3 +52,19 @@ When deployed on Vercel (`IS_VERCEL=True`), **Local AI Studio** file upload/sepa
 2. Switch runtime to **T4 GPU** (`Runtime → Change runtime type → T4 GPU`).
 3. Run the cells in order, copy the generated `https://xxxx.trycloudflare.com` URL, and paste it into **🔌 Backend** on your Vercel app (or use the auto-connect link `https://<your-vercel-app>/?backend=https://xxxx.trycloudflare.com`).
 
+
+## Windows installer (x64)
+
+Run Project-Ruka-Setup.exe and open **Project Ruka** from Start. The console
+starts a local server at http://127.0.0.1:8000 and opens your default browser.
+Keep the console open while using the studio. Press Ctrl+C to quit before
+updating or uninstalling. If port 8000 is occupied, close the other instance.
+
+Fast DSP runs offline with bundled Python and FFmpeg. Online features require
+internet access. Local Demucs, Whisper, RVC and model weights are excluded.
+Use the source setup in Quick Start for optional local AI. Windows may warn about this
+unsigned build. Verify its origin before running it.
+
+The library and settings live in the installation folder under storage.
+Uninstalling leaves user-created data there. Back up storage before upgrading.
+See [Windows build instructions](packaging/windows/README.md) for maintainers.

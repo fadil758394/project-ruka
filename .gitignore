@@ -23,3 +23,8 @@ Thumbs.db
 firebase-service-account.json
 
 *firebase-adminsdk*.json
+
+# Local builds and private cloud credentials
+/outputs/
+/ruka-cloud-keys/
+/ruka-cloud-keys.rar
