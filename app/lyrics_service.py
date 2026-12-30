@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .ai_profile import adaptive, profile
+
 import importlib.util
 from pathlib import Path
 from typing import Any
@@ -89,6 +91,7 @@ def search_lrclib(query: str, duration_sec: float | None = None) -> dict[str, An
     }
 
 
+@adaptive
 def generate_whisper_lrc(
     audio_path: Path,
     language: str | None = None,
@@ -100,6 +103,9 @@ def generate_whisper_lrc(
             "faster-whisper belum terpasang di .venv. Jalankan: .venv\\Scripts\\python.exe -m pip install faster-whisper"
         )
 
+    settings = profile()
+    if model_size == "auto":
+        model_size = settings["whisper_model"]
     if model_size not in {"tiny", "base", "small", "medium", "large-v3"}:
         model_size = "small"
 
@@ -112,7 +118,7 @@ def generate_whisper_lrc(
     try:
         import torch  # type: ignore
 
-        if torch.cuda.is_available():
+        if settings["device"] == "cuda":
             device = "cuda"
             compute_type = "float16"
             has_cuda = True
@@ -121,7 +127,7 @@ def generate_whisper_lrc(
 
     from faster_whisper import WhisperModel  # type: ignore
 
-    model = WhisperModel(model_size, device=device, compute_type=compute_type)
+    model = WhisperModel(model_size, device=device, compute_type=compute_type, cpu_threads=settings["threads"])
     try:
         segments, info = model.transcribe(
             audio_16k,

@@ -9,7 +9,9 @@ Run from the repository root in PowerShell with a clean checkout.
 
 The script downloads the official embedded CPython distribution, verifies its
 SHA-256 and installs binary wheels constrained by requirements.lock. Only app
-and static from Git HEAD are exported alongside the launcher and runtime.
+and static from Git HEAD are exported alongside the launchers, AI lockfile,
+runtime and checksum-verified uv executable. Interactive setup offers an AI
+download. Keep the task unchecked for a DSP-only smoke test.
 Each run creates a fresh staging directory under outputs. Run one build at a
 time. The unsigned result is outputs/release/Project-Ruka-Setup.exe.
 
