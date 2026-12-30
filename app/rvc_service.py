@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .ai_profile import adaptive, profile
+
 import importlib.util
 import io
 import json
@@ -30,7 +32,7 @@ def _slugify(name: str) -> str:
 
 
 def detect_rvc_capabilities() -> dict[str, Any]:
-    rvc_available = importlib.util.find_spec("rvc_python") is not None
+    rvc_available = importlib.util.find_spec("infer_rvc_python") is not None or importlib.util.find_spec("rvc_python") is not None
     models = list_rvc_models()
     return {
         "available": rvc_available,
@@ -242,6 +244,7 @@ def _mix_stems_to_cover(instrumental_path: Path, rvc_vocals_path: Path, out_path
     sf.write(str(out_path), mix, sr_i, subtype="PCM_16")
 
 
+@adaptive
 def run_rvc_voice_cover(
     job_id: str,
     model_id: str,
@@ -265,15 +268,7 @@ def run_rvc_voice_cover(
 
     pth_path, index_path, display_name = _find_model_files(model_id)
 
-    try:
-        import torch
-        from rvc_python.infer import RVCInference
-    except ImportError as exc:
-        raise RuntimeError(
-            "Library RVC (rvc-python) belum terpasang di server GPU ini. Aktifkan INSTALL_RVC di Cell 2 Google Colab."
-        ) from exc
-
-    device = "cuda:0" if torch.cuda.is_available() else "cpu:0"
+    device = profile()["device"]
     safe_f0_method = f0_method if f0_method in {"rmvpe", "harvest", "pm", "crepe"} else "rmvpe"
     clamped_pitch = max(-12, min(12, int(f0_up_key)))
     clamped_index = max(0.0, min(1.0, float(index_rate)))
@@ -284,14 +279,29 @@ def run_rvc_voice_cover(
     with _RVC_LOCK:
         with tempfile.TemporaryDirectory(prefix="ruka_rvc_") as tmp_dir:
             tmp_out = Path(tmp_dir) / "rvc_out.wav"
-            rvc = RVCInference(device=device)
-            rvc.load_model(str(pth_path), index_path=str(index_path) if index_path else "")
-            rvc.set_params(
-                f0up_key=clamped_pitch,
-                f0method=safe_f0_method,
-                index_rate=clamped_index,
-            )
-            rvc.infer_file(str(vocals_path), str(tmp_out))
+            if importlib.util.find_spec("infer_rvc_python"):
+                from infer_rvc_python import BaseLoader
+                converter = BaseLoader(only_cpu=device == "cpu")
+                converter.apply_conf(
+                    tag="studio", file_model=str(pth_path),
+                    file_index=str(index_path) if index_path else "",
+                    pitch_algo=safe_f0_method, pitch_lvl=clamped_pitch,
+                    index_influence=clamped_index,
+                )
+                samples, rate = converter.generate_from_cache(audio_data=str(vocals_path), tag="studio")
+                sf.write(tmp_out, samples, rate)
+            else:
+                if not importlib.util.find_spec("rvc_python"):
+                    raise RuntimeError("RVC is not installed. Run Project Ruka AI Setup.")
+                from rvc_python.infer import RVCInference
+                rvc = RVCInference(device="cuda:0" if device == "cuda" else "cpu")
+                rvc.load_model(str(pth_path), index_path=str(index_path) if index_path else "")
+                rvc.set_params(
+                    f0up_key=clamped_pitch,
+                    f0method=safe_f0_method,
+                    index_rate=clamped_index,
+                )
+                rvc.infer_file(str(vocals_path), str(tmp_out))
             shutil.copy2(tmp_out, rvc_vocals_path)
 
     new_stems: dict[str, str] = {"rvc_vocals": rvc_vocals_path.name}

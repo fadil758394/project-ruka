@@ -60,10 +60,23 @@ starts a local server at http://127.0.0.1:8000 and opens your default browser.
 Keep the console open while using the studio. Press Ctrl+C to quit before
 updating or uninstalling. If port 8000 is occupied, close the other instance.
 
-Fast DSP runs offline with bundled Python and FFmpeg. Online features require
-internet access. Local Demucs, Whisper, RVC and model weights are excluded.
-Use the source setup in Quick Start for optional local AI. Windows may warn about this
-unsigned build. Verify its origin before running it.
+The v0.2 installer includes offline Fast DSP. Leave **Download AI engines**
+checked to install Demucs, Whisper and RVC in a private Python environment.
+Allow several GB for downloads and additional space for caches and models.
+Setup checks NVIDIA memory, compute capability and driver version, then tests
+CUDA. Intel HD 620 and other unsupported adapters use the CPU. On failure,
+use **Project Ruka AI Setup** from Start to retry, then restart the studio.
+Silent installs skip downloads. Windows may warn about unsigned builds.
+
+Models download on first use. Supply your own trusted, authorized RVC voice
+model. AI tasks run one at a time. Recognized CUDA errors trigger one CPU retry.
+Below 8 GB RAM, the defaults use tiny Whisper and shorter Demucs chunks.
+The 4 GB RTX 2050 defaults to htdemucs. At 8 GB VRAM and 12 GB RAM or above,
+the default is htdemucs_ft. You can change the model before submitting.
+These are conservative presets. Long tracks can still exhaust memory.
+
+Uninstall removes the private AI runtime. Model caches in your Windows
+profile may remain. The setup shortcut can also upgrade a DSP-only install.
 
 The library and settings live in the installation folder under storage.
 Uninstalling leaves user-created data there. Back up storage before upgrading.

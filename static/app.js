@@ -154,7 +154,7 @@
         healthState = data;
 
         if (data.ai && data.ai.demucs_available) {
-          aiPill.textContent = data.ai.cuda_available
+          aiPill.textContent = (data.ai.device === "cuda" || (!data.ai.device && data.ai.cuda_available))
             ? `AI: Demucs (${data.ai.gpu_name || "CUDA"})`
             : "AI: Demucs (CPU)";
           aiPill.className = "pill pill-ok";
@@ -162,7 +162,7 @@
           if (!appliedDefaultEngine) {
             appliedDefaultEngine = true;
             $("engineSelect").value = "demucs";
-            $("modelSelect").value = data.ai.cuda_available ? "htdemucs_ft" : "htdemucs";
+            $("modelSelect").value = data.ai.default_model || "htdemucs";
           }
         } else {
           aiPill.textContent = "AI: Not Installed";
@@ -1456,7 +1456,7 @@
         const r = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(currentJob.id)}/lyrics/whisper`), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ language: lang, model_size: "small" }),
+          body: JSON.stringify({ language: lang, model_size: healthState.ai?.whisper_model ? "auto" : "small" }),
         });
         const data = await r.json();
         if (!r.ok) throw new Error(data.detail || "Whisper transcription failed");

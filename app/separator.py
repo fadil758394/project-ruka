@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .ai_profile import adaptive, profile
+
 import importlib.util
 import json
 import os
@@ -195,7 +197,7 @@ def detect_ai_capabilities() -> dict[str, Any]:
         "demucs_installed": has_demucs,
         "torch_version": torch_version,
         "cuda_available": cuda_available,
-        "device": "cuda" if cuda_available else "cpu",
+        **profile(),
         "gpu_name": gpu_name,
         "ffmpeg_available": get_ffmpeg_binary() is not None,
     }
@@ -438,6 +440,7 @@ def run_fast_dsp_separation(
     }
 
 
+@adaptive
 def run_demucs_separation(
     input_wav: Path,
     job_dir: Path,
@@ -491,7 +494,7 @@ def run_demucs_separation(
     wav_norm = ((wav - ref_mean) / ref_std).unsqueeze(0)
 
     total_samples = max(1, wav.shape[1])
-    segment_sec = float(getattr(model, "segment", 7.8) or 7.8)
+    segment_sec = min(caps["segment"], float(getattr(model, "segment", 7.8) or 7.8))
     est_chunks = max(1, int(np.ceil((total_samples / float(sr)) / max(1.0, segment_sec * 0.75))))
     seen_chunks = {"n": 0}
 
@@ -506,6 +509,8 @@ def run_demucs_separation(
     if progress_cb:
         progress_cb(20, f"AI separating on {device.upper()}...")
 
+    import inspect
+    supports_callback = "callback" in inspect.signature(apply_model).parameters
     with torch.no_grad():
         sources = apply_model(
             model,
@@ -515,7 +520,8 @@ def run_demucs_separation(
             overlap=0.25,
             progress=False,
             device=device,
-            callback=_on_chunk,
+            segment=segment_sec,
+            **({"callback": _on_chunk} if supports_callback else {}),
         )[0]
 
     sources = (sources.cpu() * ref_std) + ref_mean
