@@ -87,3 +87,34 @@ profile may remain. The setup shortcut can also upgrade a DSP-only install.
 The library and settings live in the installation folder under storage.
 Uninstalling leaves user-created data there. Back up storage before upgrading.
 See [Windows build instructions](packaging/windows/README.md) for maintainers.
+
+## Private karaoke invites (v0.3)
+
+**Listener** — In Studio, scroll to Cloud Karaoke Library, paste a trusted
+seven-day invite into the private field and choose **Open invite**. Use
+**Play** or **+ Queue**. **Leave** clears the invite from the studio session.
+No Firebase or Supabase credentials are required. A link is a bearer token.
+Anyone who gets it can listen, download and forward the shared instrumentals.
+
+**Owner** — Use the source checkout on a trusted Windows PC with the local
+studio dependencies installed. Use a private Supabase bucket named
+`ruka-friends` with no public read policies. Keep SUPABASE_URL and
+SUPABASE_SECRET_KEY in the ignored `ruka-cloud-keys/.env` on that PC.
+Never distribute this folder or its backups. Do not put these keys into the
+listener installer or send them to a friend.
+
+1. Process authorized tracks locally. Open `friends_library.bat` from the
+   project folder. This separate owner tool reads the checkout's storage.
+2. Select tracks with Ctrl+click. Choose **Create invite and copy link**,
+   check each public-facing title, and confirm. Only instrumental audio and
+   the approved titles are uploaded. Listen for residual vocals first.
+3. Send the clipboard link privately. Clear the clipboard and any clipboard
+   history. Make a separate invite per person for independent revocation.
+4. Revoke an invite in the owner tool to delete its catalog and MP3 copies.
+   Keep the local invite records until then. Storage persists after expiry.
+   Cached copies may remain available after deletion. Downloads cannot be recalled.
+
+Each invite is a snapshot. Later changes require a new invite. Sharing new
+copies uses storage and bandwidth. This workflow leaves existing Firestore
+entries and legacy public audio unchanged. The older **Publish** workflow
+is separate and may share originals, vocals and metadata via public URLs.

@@ -98,6 +98,8 @@
   let currentJob = null;
   let allJobs = [];
   let cloudTracks = [];
+  let invite = "";
+  let cloudVersion = 0;
   let cloudTrackIds = new Set();
   let karaokeQueue = []; // [{ type: 'cloud'|'local', id, title, track?, job? }]
   let lyricsOffsetSec = 0.0;
@@ -490,7 +492,7 @@
               ${
                 j.status === "completed"
                   ? `${
-                      (healthState.deployment?.can_publish_cloud ?? (healthState.deployment?.can_edit_api_key !== false))
+                      !invite && healthState.cloud?.publish_configured && healthState.deployment?.can_publish_cloud
                         ? `<button class="btn btn-ghost btn-sm" data-publish-job="${escapeHtml(j.id)}" title="Upload MP3 stems, original & lirik ke Cloud Library">${cloudTrackIds.has(j.id) ? "☁ Re-sync" : "☁ Publish"}</button>`
                         : ""
                     }<button class="btn btn-ghost btn-sm" data-queue-job="${escapeHtml(j.id)}" title="Tambahkan ke antrean Karaoke">+ Queue</button>
@@ -2293,11 +2295,23 @@
 
   async function openCloudTrackInMixer(track) {
     const token = ++mixerLoadToken;
+    if (track.privateInvite) {
+      try {
+        const fresh = await RukaInvite.read(invite, _nativeFetch);
+        if (token !== mixerLoadToken) return;
+        track = fresh.find(item => item.id === track.id);
+        if (!track) throw new Error("Unavailable");
+      } catch {
+        if (token === mixerLoadToken) toast("Invite unavailable. Check the connection or request a new invite.", "error");
+        return;
+      }
+    }
     stopMixer();
     clearMixerGains();
 
     const syntheticJob = {
       id: `cloud_${track.id}`,
+      privateInvite: track.privateInvite,
       title: track.title || "Cloud Track",
       engine: track.engine || "demucs",
       model_name: track.model_name || "Cloud",
@@ -2333,7 +2347,7 @@
     await Promise.all(
       stemUrls.map(async ([name, url]) => {
         if (!url) return;
-        const res = await fetch(url, { mode: "cors" });
+        const res = await fetch(url, RukaInvite.options);
         if (!res.ok) return;
         const arr = await res.arrayBuffer();
         const decoded = await mixer.ctx.decodeAudioData(arr);
@@ -2408,6 +2422,10 @@
     const badge = $("cloudQuotaBadge");
     if (!badge) return;
     const count = cloudTracks.length;
+    if (invite) {
+      badge.textContent = "Private · " + count + " tracks";
+      return;
+    }
     let estMb = 0;
     for (const t of cloudTracks) {
       const dur = Number(t.duration_sec || 220);
@@ -2447,7 +2465,7 @@
       return;
     }
 
-    const canDelete = (healthState.deployment?.can_publish_cloud ?? (healthState.deployment?.can_edit_api_key !== false));
+    const canDelete = !invite && healthState.cloud?.publish_configured && healthState.deployment?.can_publish_cloud;
     container.innerHTML = filtered
       .map(
         (t) => `
@@ -2514,7 +2532,64 @@
     });
   }
 
+  function clearInvite() {
+    invite = "";
+    cloudVersion++;
+    ++mixerLoadToken;
+    $("friendLink").value = "";
+    $("leaveFriends").classList.add("hidden");
+    karaokeQueue = karaokeQueue.filter(item => !item.track?.privateInvite);
+    renderKaraokeQueue();
+    if (currentJob?.privateInvite) {
+      stopMixer();
+      clearMixerGains();
+      mixer.buffers = {};
+      currentJob = null;
+      $("mixerActive").classList.add("hidden");
+      $("mixerEmpty").classList.remove("hidden");
+      for (const id of ["btnDownloadInstWav", "btnDownloadInstMp3"]) $(id).removeAttribute("href");
+    }
+    cloudTracks = [];
+    cloudTrackIds.clear();
+    $("cloudTracksList").replaceChildren();
+    $("cloudQuotaBadge").textContent = "";
+    $("cloudSearchInput").value = "";
+    syncCloudFolderFilterOptions();
+  }
+
+  $("joinFriends").addEventListener("click", async () => {
+    const link = $("friendLink").value.trim();
+    if (!link) return;
+    clearInvite();
+    invite = link;
+    $("leaveFriends").classList.remove("hidden");
+    $("btnCloudPin").classList.add("hidden");
+    renderJobsList();
+    await loadCloudTracks();
+  });
+  $("leaveFriends").addEventListener("click", () => {
+    clearInvite();
+    renderJobsList();
+    loadCloudTracks();
+  });
+
   async function loadCloudTracks() {
+    const version = ++cloudVersion;
+    if (invite) {
+      try {
+        const tracks = await RukaInvite.read(invite, _nativeFetch);
+        if (version !== cloudVersion) return;
+        cloudTracks = tracks;
+        renderCloudTracks();
+        if (!tracks.length) $("cloudTracksList").textContent = "This private library is empty.";
+      } catch {
+        if (version !== cloudVersion) return;
+        clearInvite();
+        renderJobsList();
+        $("cloudTracksList").textContent = "Invite unavailable. Check your connection or request a new link.";
+      }
+      return;
+    }
     const container = $("cloudTracksList");
     if (!container) return;
     try {
@@ -2536,6 +2611,7 @@
         r = await fetch("/api/cloud/tracks", { headers });
       }
 
+      if (version !== cloudVersion) return;
       if (r.status === 401) {
         if ($("btnCloudPin")) $("btnCloudPin").classList.remove("hidden");
         container.innerHTML = `<p class="muted small">Cloud Library dikunci dengan PIN. Klik <strong>🔒 Enter PIN</strong> di kanan atas.</p>`;
@@ -2544,19 +2620,22 @@
       if (!r.ok) {
         const errBody = await r.json().catch(() => ({}));
         const detail = errBody.detail || `HTTP ${r.status}`;
+        if (version !== cloudVersion) return;
         container.innerHTML = `<p class="muted small">Gagal memuat Cloud Library: ${escapeHtml(detail)}</p>`;
         return;
       }
       const data = await r.json();
+      if (version !== cloudVersion) return;
       if ($("btnCloudPin")) $("btnCloudPin").classList.add("hidden");
       if (data.status && !data.status.configured) {
-        container.innerHTML = `<p class="muted small">Cloud Library belum aktif. Isi <code>FIREBASE_PROJECT_ID</code> (dan kunci Supabase Storage / R2 di laptop) pada <code>.env</code> / Vercel Environment Variables.</p>`;
+        container.innerHTML = `<p class="muted small">Open a private invite above. No cloud keys are needed.</p>`;
         return;
       }
       cloudTracks = data.tracks || [];
       renderCloudTracks();
       renderJobsList();
     } catch (err) {
+      if (version !== cloudVersion) return;
       container.innerHTML = `<p class="muted small">Gagal menghubungi server Cloud Library: ${escapeHtml(err?.message || "Network error")}</p>`;
     }
   }

@@ -404,13 +404,18 @@
         <div class="card-head">
           <div>
             <h2>☁ Cloud Karaoke Library</h2>
-            <p class="card-sub" id="cloudLibrarySub">Diproses di GPU lokal → disimpan di Firestore + Supabase Storage agar bisa karaoke 24 jam dari Vercel/HP.</p>
+            <p class="card-sub" id="cloudLibrarySub">Paste a private invite to play shared instrumentals. Links stay in this session only.</p>
           </div>
           <div class="library-head-actions">
             <span class="mono small pill pill-muted" id="cloudQuotaBadge">0 lagu</span>
             <button class="btn btn-ghost btn-sm hidden" id="btnCloudPin" type="button">🔒 Enter PIN</button>
             <button class="btn btn-ghost btn-sm" id="btnRefreshCloud" type="button">↻ Refresh Cloud</button>
           </div>
+        </div>
+        <div class="cloud-filter-bar">
+          <input id="friendLink" type="password" autocomplete="off" aria-label="Private invitation" placeholder="Paste private invite here" />
+          <button type="button" id="joinFriends" class="btn btn-primary btn-sm">Open invite</button>
+          <button type="button" id="leaveFriends" class="btn btn-ghost btn-sm hidden">Leave</button>
         </div>
         <div class="cloud-filter-bar">
           <input type="search" id="cloudSearchInput" placeholder="Cari judul lagu, folder, atau pengunggah…" />
@@ -671,6 +676,7 @@
 
   <script src="/static/live-reducer.js"></script>
   <script src="/static/vocal-guide.js"></script>
+  <script src="/static/invite.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
