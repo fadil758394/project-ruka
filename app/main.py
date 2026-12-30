@@ -412,6 +412,61 @@ def api_youtube_download(
     )
 
 
+class YouTubeSeparateBody(BaseModel):
+    video_id: str
+    engine: str = "demucs"
+    mode: str = "2stems"
+    model_name: str = "htdemucs"
+    strength: float = 0.88
+    low_cut_hz: float = 150.0
+    high_cut_hz: float = 6500.0
+    folder_id: str = ""
+
+
+@app.post("/api/youtube/separate")
+def api_youtube_separate(body: YouTubeSeparateBody) -> dict[str, Any]:
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=501,
+            detail="YouTube-to-AI separation is available only on the local/GPU backend server.",
+        )
+
+    engine = body.engine if body.engine in {"fast_dsp", "demucs"} else "fast_dsp"
+    mode = body.mode if body.mode in {"2stems", "4stems"} else "2stems"
+    model_name = body.model_name if body.model_name in {"htdemucs", "htdemucs_ft", "mdx_extra"} else "htdemucs"
+
+    if engine == "demucs":
+        caps = detect_ai_capabilities()
+        if not caps["demucs_available"]:
+            engine = "fast_dsp"
+            mode = "2stems"
+
+    try:
+        result = download_youtube_mp3(body.video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    upload_path = create_upload_path(result["download_name"])
+    try:
+        shutil.copy2(result["path"], upload_path)
+    finally:
+        shutil.rmtree(result["temp_dir"], ignore_errors=True)
+
+    return start_separation_job(
+        original_filename=result["download_name"],
+        upload_path=upload_path,
+        engine=engine,
+        mode=mode,
+        model_name=model_name,
+        strength=max(0.1, min(1.0, body.strength)),
+        low_cut_hz=max(60.0, min(400.0, body.low_cut_hz)),
+        high_cut_hz=max(2000.0, min(12000.0, body.high_cut_hz)),
+        folder_id=body.folder_id or None,
+    )
+
+
 @app.get("/api/youtube/bookmarks")
 def api_list_bookmarks() -> dict[str, Any]:
     return {"bookmarks": list_bookmarks()}

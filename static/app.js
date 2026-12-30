@@ -1948,6 +1948,57 @@
   // ---------- Tab 3: YouTube Music Hub ----------
   let bookmarks = [];
 
+  async function sendYoutubeTrackToAi(track, triggerBtn = null) {
+    if (!track || !track.video_id) return;
+    const origText = triggerBtn ? triggerBtn.textContent : "";
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = "⏳…";
+    }
+    toast(`Mengunduh "${track.title}" dari YouTube ke AI Studio…`);
+
+    // Switch to Studio tab & show progress bar
+    const studioTabBtn = document.querySelector('.tab-btn[data-tab="studio"]');
+    if (studioTabBtn) studioTabBtn.click();
+    $("synthesisDirectDownload").classList.add("hidden");
+    $("jobProgressWrap").classList.remove("hidden");
+    $("jobProgressText").textContent = `Downloading from YouTube: ${track.title}…`;
+    $("jobProgressPct").textContent = "5%";
+    $("jobProgressFill").style.width = "5%";
+
+    try {
+      const payload = {
+        video_id: track.video_id,
+        engine: $("engineSelect") ? $("engineSelect").value : "demucs",
+        mode: $("modeSelect") ? $("modeSelect").value : "2stems",
+        model_name: $("modelSelect") ? $("modelSelect").value : "htdemucs",
+        strength: $("dspStrength") ? Number($("dspStrength").value) : 0.88,
+        low_cut_hz: $("dspLowCut") ? Number($("dspLowCut").value) : 150,
+        high_cut_hz: $("dspHighCut") ? Number($("dspHighCut").value) : 6500,
+        folder_id: typeof activeFolderFilter === "string" && activeFolderFilter !== "__all__" && activeFolderFilter !== "__unfiled__" ? activeFolderFilter : "",
+      };
+      const res = await fetch(apiUrl("/api/youtube/separate"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Gagal memproses audio YouTube");
+
+      toast(`Separasi AI dimulai: ${data.title}`, "success");
+      pollJob(data.id);
+      loadJobs();
+    } catch (err) {
+      toast(err.message || "Gagal mengunduh dari YouTube", "error");
+      $("jobProgressWrap").classList.add("hidden");
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = origText;
+      }
+    }
+  }
+
   function renderTrackList(container, tracks, isBookmarks = false) {
     const canDownloadYoutube = Boolean(
       healthState.youtube?.download_available && !healthState.deployment?.is_vercel
@@ -1975,7 +2026,8 @@
               <a class="btn btn-secondary btn-sm" href="${escapeHtml(t.yt_music_url)}" target="_blank" rel="noopener" title="Open in YouTube Music">YT Music</a>
               ${
                 canDownloadYoutube
-                  ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(apiUrl(`/api/youtube/download/${encodeURIComponent(t.video_id)}`))}" title="Download authorized YouTube audio as MP3" data-download-mp3>MP3 ↓</a>`
+                  ? `<button class="btn btn-primary btn-sm" type="button" data-send-ai="${idx}" title="Unduh dari YouTube lalu langsung pisahkan vokal dengan AI">✨ AI</button>
+                     <a class="btn btn-ghost btn-sm" href="${escapeHtml(apiUrl(`/api/youtube/download/${encodeURIComponent(t.video_id)}`))}" title="Download authorized YouTube audio as MP3" data-download-mp3>MP3 ↓</a>`
                   : ""
               }
               ${
@@ -1993,6 +2045,13 @@
       btn.addEventListener("click", () => {
         const track = tracks[Number(btn.dataset.preview)];
         if (track) previewTrack(track);
+      });
+    });
+
+    container.querySelectorAll("[data-send-ai]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const track = tracks[Number(btn.dataset.sendAi)];
+        if (track) sendYoutubeTrackToAi(track, btn);
       });
     });
 
@@ -2038,6 +2097,9 @@
     `;
     const np = $("ytNowPlaying");
     np.classList.remove("hidden");
+    const canDownload = Boolean(
+      healthState.youtube?.download_available && !healthState.deployment?.is_vercel
+    );
     np.innerHTML = `
       <div>
         <strong>${escapeHtml(track.title)}</strong>
@@ -2045,13 +2107,18 @@
       </div>
       <div class="track-actions">
         ${
-          healthState.youtube?.download_available && !healthState.deployment?.is_vercel
-            ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(apiUrl(`/api/youtube/download/${encodeURIComponent(track.video_id)}`))}" title="Download authorized YouTube audio as MP3" data-download-mp3>MP3 ↓</a>`
+          canDownload
+            ? `<button class="btn btn-primary btn-sm" type="button" id="btnPreviewSendAi" title="Unduh dari YouTube lalu langsung pisahkan vokal dengan AI">✨ Proses ke AI</button>
+               <a class="btn btn-ghost btn-sm" href="${escapeHtml(apiUrl(`/api/youtube/download/${encodeURIComponent(track.video_id)}`))}" title="Download authorized YouTube audio as MP3" data-download-mp3>MP3 ↓</a>`
             : ""
         }
         <a href="${escapeHtml(track.yt_music_url)}" target="_blank" rel="noopener">Open in YouTube Music ↗</a>
       </div>
     `;
+    const btnAi = $("btnPreviewSendAi");
+    if (btnAi) {
+      btnAi.addEventListener("click", () => sendYoutubeTrackToAi(track, btnAi));
+    }
   }
 
   function renderBookmarks() {
