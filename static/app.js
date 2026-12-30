@@ -29,6 +29,19 @@
   function apiUrl(path) {
     return backendBaseUrl ? `${backendBaseUrl}${path}` : path;
   }
+
+  const _nativeFetch = window.fetch.bind(window);
+  function fetch(input, init) {
+    const url = typeof input === "string" ? input : input?.url || "";
+    if (backendBaseUrl && backendBaseUrl.includes("ngrok") && url.startsWith(backendBaseUrl)) {
+      const nextInit = { ...(init || {}) };
+      const headers = new Headers(nextInit.headers || undefined);
+      headers.set("ngrok-skip-browser-warning", "true");
+      nextInit.headers = headers;
+      return _nativeFetch(input, nextInit);
+    }
+    return _nativeFetch(input, init);
+  }
   const fmtTime = (sec) => {
     if (!Number.isFinite(sec) || sec < 0) return "0:00";
     const m = Math.floor(sec / 60);
