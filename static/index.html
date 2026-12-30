@@ -50,16 +50,24 @@
       </button>
     </nav>
 
-    <!-- Remote AI Backend URL Bar (for Vercel + Cloudflare Tunnel / Cloud GPU) -->
+    <!-- Remote AI Backend URL Bar (for Vercel + Cloudflare Tunnel / Google Colab Cloud GPU) -->
     <div id="backendConfigBar" class="backend-bar hidden">
       <div class="backend-bar-info">
         <strong>AI Backend URL</strong>
         <span class="muted small" id="backendModeLabel">Default (server ini)</span>
       </div>
       <div class="input-row">
-        <input type="url" id="backendUrlInput" placeholder="https://xxxx.trycloudflare.com (kosongkan untuk server bawaan)" />
+        <input type="url" id="backendUrlInput" placeholder="https://xxxx.trycloudflare.com (dari PC lokal atau Google Colab)" />
         <button class="btn btn-primary btn-sm" id="btnSaveBackendUrl" type="button">Connect</button>
         <button class="btn btn-ghost btn-sm" id="btnClearBackendUrl" type="button">Reset</button>
+        <a
+          class="btn btn-ghost btn-sm"
+          id="btnOpenColabGpu"
+          href="https://colab.research.google.com/github/fadil758394/project-ruka/blob/main/colab/Project_Ruka_GPU_Server.ipynb"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Jalankan server AI Demucs gratis menggunakan GPU T4 di Google Colab"
+        >⚡ Colab GPU</a>
       </div>
     </div>
 
@@ -147,7 +155,9 @@
           <!-- Vercel Serverless Notice -->
           <div class="callout hidden" id="vercelStudioNotice">
             <strong>Mode Web-Only (Vercel Serverless):</strong>
-            Upload &amp; separasi langsung di server Vercel dinonaktifkan. Untuk memakai <strong>AI Demucs</strong> dari link Vercel ini, klik tombol <strong>🔌 Backend</strong> di kanan atas lalu masukkan URL <code>cloudflared</code> dari PC lokalmu.
+            Upload &amp; separasi langsung di server Vercel dinonaktifkan. Untuk memakai <strong>AI Demucs</strong> dari link Vercel ini, jalankan GPU gratis di
+            <a href="https://colab.research.google.com/github/fadil758394/project-ruka/blob/main/colab/Project_Ruka_GPU_Server.ipynb" target="_blank" rel="noopener noreferrer"><strong>Google Colab (T4 GPU)</strong></a>
+            atau pakai <code>cloudflared</code> dari PC lokalmu, lalu tempel URL-nya di tombol <strong>🔌 Backend</strong> di kanan atas.
           </div>
 
           <!-- Demucs Notice -->

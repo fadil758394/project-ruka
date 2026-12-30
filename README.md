@@ -42,4 +42,13 @@ Copy `.env.example` to `.env` and set `YOUTUBE_API_KEY=...`, or paste your key i
 
 ## Deployment Notes (Vercel)
 
-When deployed on Vercel (`IS_VERCEL=True`), **Local AI Studio** file upload/separation and YouTube MP3 downloads are not run in the serverless function. **Live Tab Reducer** and **YouTube Music Hub** metadata continue to work in Web-Only mode. To enable MP3 downloads from the Vercel frontend, run the app on a local/persistent server and connect it with the **🔌 Backend** button (for example, using `start_tunnel.bat`), or deploy the backend on a VPS, Railway, Render, or Cloud Run.
+When deployed on Vercel (`IS_VERCEL=True`), **Local AI Studio** file upload/separation and YouTube MP3 downloads are not run in the serverless function. **Live Tab Reducer** and **YouTube Music Hub** metadata continue to work in Web-Only mode. To enable AI Demucs & MP3 downloads from the Vercel frontend, connect a GPU backend via the **🔌 Backend** button using either **Google Colab (Free T4 GPU)** or your local PC (`start_tunnel.bat`).
+
+## Free Cloud GPU via Google Colab
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/fadil758394/project-ruka/blob/main/colab/Project_Ruka_GPU_Server.ipynb)
+
+1. Open [`colab/Project_Ruka_GPU_Server.ipynb`](colab/Project_Ruka_GPU_Server.ipynb) in Google Colab (or click **🔌 Backend → ⚡ Colab GPU** in the web app).
+2. Switch runtime to **T4 GPU** (`Runtime → Change runtime type → T4 GPU`).
+3. Run the cells in order, copy the generated `https://xxxx.trycloudflare.com` URL, and paste it into **🔌 Backend** on your Vercel app (or use the auto-connect link `https://<your-vercel-app>/?backend=https://xxxx.trycloudflare.com`).
+
