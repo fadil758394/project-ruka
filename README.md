@@ -103,11 +103,22 @@ SUPABASE_SECRET_KEY in the ignored `ruka-cloud-keys/.env` on that PC.
 Never distribute this folder or its backups. Do not put these keys into the
 listener installer or send them to a friend.
 
-1. Process authorized tracks locally. Open `friends_library.bat` from the
-   project folder. This separate owner tool reads the checkout's storage.
-2. Select tracks with Ctrl+click. Choose **Create invite and copy link**,
-   check each public-facing title, and confirm. Only instrumental audio and
-   the approved titles are uploaded. Listen for residual vocals first.
+For a new owner checkout, install the desktop dependencies and enroll the
+current Windows account once. Enrollment restricts the key folder and its
+RAR backup to that account and SYSTEM. Use a trusted checkout and lock
+Windows when away. Anyone using the unlocked account can manage invites.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --target .venv/desktop -r packaging/windows/desktop.lock
+.\tools\enroll_owner.ps1
+.\.venv\Scripts\pythonw.exe tools/studio.pyw
+```
+
+1. In the source desktop app, process authorized tracks locally. Choose
+   **Owner → Private library**. This native menu is absent from the browser
+   and listener installer. The old batch shortcut also opens the studio.
+2. Check **Share** beside the tracks you want, edit the titles, choose
+   **Create 7-day invite and copy link**, and confirm the upload.
 3. Send the clipboard link privately. Clear the clipboard and any clipboard
    history. Make a separate invite per person for independent revocation.
 4. Revoke an invite in the owner tool to delete its catalog and MP3 copies.

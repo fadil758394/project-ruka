@@ -29,7 +29,7 @@ def running():
         raise
 
 
-def studio():
+def studio(menu_factory=None, profile=None):
     # Both Python versions supply their own native cffi extension.
     sys.path.append(str(ROOT / "desktop"))
     import uvicorn
@@ -65,8 +65,10 @@ def studio():
                 window.destroy()
 
         window.events.loaded += on_load
+        if menu_factory:
+            window.menu = menu_factory(window)
         webview.start(gui="edgechromium", private_mode=False,
-                      storage_path=str(ROOT / "storage" / "webview"),
+                      storage_path=str(profile or ROOT / "storage" / "webview"),
                       icon=str(ROOT / "Ruka.ico"))
         if CHECK and not loaded.is_set():
             raise RuntimeError("Studio controls missing")

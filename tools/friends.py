@@ -1,5 +1,7 @@
 """Local-only publisher. Never expose this tool or its credentials through HTTP."""
 from datetime import datetime, timedelta, timezone
+import csv
+import os
 import json
 from pathlib import Path
 import re
@@ -19,8 +21,44 @@ BUCKET = "ruka-friends"
 WEEK = 7 * 86400
 
 
+def is_owner():
+    """Authenticate the process account, never an ID supplied by the browser."""
+    if os.name != "nt":
+        return False
+    try:
+        expected = (KEYS / "owner.sid").read_text(encoding="ascii").strip()
+        if not re.fullmatch(r"S-1-5-21-(?:[0-9]+-){3}[0-9]+", expected):
+            return False
+        output = subprocess.check_output(
+            [str(Path(os.environ["SystemRoot"]) / "System32/whoami.exe"), "/user", "/fo", "csv", "/nh"],
+            creationflags=subprocess.CREATE_NO_WINDOW, timeout=5,
+        )
+        actual = next(csv.reader([output.decode("ascii", errors="replace").strip()]))[-1]
+        return actual == expected and (KEYS / ".env").is_file()
+    except (OSError, subprocess.SubprocessError, UnicodeError, KeyError, IndexError, csv.Error):
+        return False
+
+
+def require_owner():
+    if not is_owner():
+        raise PermissionError("Only the enrolled Windows account can manage this library.")
+
+
+def completed_tracks():
+    require_owner()
+    index = ROOT / "storage/jobs.json"
+    jobs = json.loads(index.read_text(encoding="utf8")) if index.exists() else {}
+    for uid, job in jobs.items():
+        if not re.fullmatch("[a-f0-9]{12}", uid) or job.get("status") != "completed":
+            continue
+        file = ROOT / "storage/jobs" / uid / "instrumental.wav"
+        if file.is_file() and file.resolve() == file:
+            yield job.get("title") or "Untitled", file
+
+
 class Library:
     def __init__(self):
+        require_owner()
         settings = {}
         for line in (KEYS / ".env").read_text(encoding="utf-8-sig").splitlines():
             name, _, value = line.partition("=")
@@ -59,6 +97,7 @@ class Library:
         return self.base + signed
 
     def revoke(self, group):
+        require_owner()
         if not re.fullmatch("[0-9a-f]{32}", group):
             raise ValueError("Unknown invite")
         record = KEYS / f"invite-{group}.json"
@@ -68,6 +107,7 @@ class Library:
         record.unlink()
 
     def create(self, tracks):
+        require_owner()
         self.check()
         group = secrets.token_hex(16)
         record = KEYS / f"invite-{group}.json"
@@ -81,7 +121,7 @@ class Library:
                     subprocess.run([get_ffmpeg_binary(), "-nostdin", "-v", "error",
                                     "-i", str(source), "-map", "0:a:0", "-map_metadata", "-1",
                                     "-map_chapters", "-1", "-b:a", "160k", str(mp3)],
-                                   capture_output=True, check=True)
+                                   capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
                     path = f"{group}/{i}.mp3"
                     self.upload(path, mp3.read_bytes(), "audio/mpeg")
                     items.append({"title": title, "instrumental_url": self.sign(path)})
@@ -91,81 +131,3 @@ class Library:
         except Exception:
             self.revoke(group)
             raise
-
-
-def main():
-    import tkinter as tk
-    from tkinter import messagebox, simpledialog
-
-    window = tk.Tk()
-    window.title("Project Ruka | Private library owner")
-    window.geometry("640x550")
-    tk.Label(window, text="Select instrumentals to share for seven days", font=("Segoe UI", 14)).pack(pady=8)
-    tk.Label(window, text="Only the titles you approve and instrumental MP3s will be uploaded.\nAnyone with the link can play, save or forward them. Share only authorized tracks.").pack()
-    songs = tk.Listbox(window, selectmode="extended", exportselection=False, width=78)
-    songs.pack(pady=8)
-    paths = []
-    index = ROOT / "storage/jobs.json"
-    jobs = json.loads(index.read_text(encoding="utf8")) if index.exists() else {}
-    for uid, job in jobs.items():
-        if not re.fullmatch("[a-f0-9]{12}", uid) or job.get("status") != "completed":
-            continue
-        file = ROOT / "storage/jobs" / uid / "instrumental.wav"
-        if file.is_file():
-            paths.append(file)
-            songs.insert("end", job.get("title") or "Untitled")
-    if not paths:
-        songs.insert("end", "Process a track in the local studio, then reopen this tool.")
-    links = tk.Listbox(window, width=78, height=5, exportselection=False)
-    groups = []
-
-    def refresh():
-        links.delete(0, "end")
-        groups.clear()
-        for file in sorted(KEYS.glob("invite-*.json")):
-            data = json.loads(file.read_text())
-            groups.append(file.stem[7:])
-            links.insert("end", f"{groups[-1][:8]}    {data['count']} tracks    expires {data['expires'][:16]} UTC")
-
-    def perform(action):
-        try:
-            action()
-        except Exception as exc:
-            messagebox.showerror("Storage error", f"{type(exc).__name__}. Check your connection and private bucket.")
-        finally:
-            refresh()
-
-    def copy(link):
-        window.clipboard_clear()
-        window.clipboard_append(link)
-        messagebox.showinfo("Private invite", "Link copied. Send privately and clear the clipboard. Saved or cached copies may survive revocation.")
-
-    def publish():
-        selected = songs.curselection()
-        if not paths or not selected:
-            return
-        tracks = []
-        for i in selected:
-            title = simpledialog.askstring("Shared title", "Check the title for private details:", initialvalue=songs.get(i))
-            if not title or not title.strip():
-                return
-            tracks.append((title.strip()[:120], paths[i]))
-        if messagebox.askyesno("Confirm upload", f"Share {len(tracks)} instrumentals via a new seven-day link?"):
-            group, link = Library().create(tracks)
-            window.title(f"Project Ruka | Latest invite {group[:8]}")
-            copy(link)
-
-    def revoke():
-        if links.curselection() and messagebox.askyesno("Revoke", "Delete this invite and its shared copies? Local files stay unchanged."):
-            Library().revoke(groups[links.curselection()[0]])
-
-    tk.Button(window, text="Create invite and copy link", command=lambda: perform(publish)).pack()
-    tk.Label(window, text="Revoke to delete stored copies. Cached and downloaded files may remain.").pack(pady=10)
-    links.pack()
-    tk.Button(window, text="Revoke selected invite and remove shared copies", command=lambda: perform(revoke)).pack(pady=8)
-    refresh()
-    window.mainloop()
-
-
-if __name__ == "__main__":
-    main()

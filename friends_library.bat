@@ -1,4 +1,3 @@
 @echo off
 cd /d "%~dp0"
-.venv\Scripts\python.exe tools\friends.py
-if errorlevel 1 pause
+start "" ".venv\Scripts\pythonw.exe" "tools\studio.pyw"
