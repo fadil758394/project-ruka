@@ -123,78 +123,94 @@
 
   // ---------- Health Check ----------
   let appliedDefaultEngine = false;
-  async function loadHealth() {
-    try {
-      const res = await fetch(apiUrl("/api/health"));
-      const data = await res.json();
-      healthState = data;
-
-      const aiPill = $("pillAi");
-      if (data.ai && data.ai.demucs_available) {
-        aiPill.textContent = data.ai.cuda_available
-          ? `AI: Demucs (${data.ai.gpu_name || "CUDA"})`
-          : "AI: Demucs (CPU)";
-        aiPill.className = "pill pill-ok";
-        // Zero-work best-quality default: switch to AI Demucs once detected
-        if (!appliedDefaultEngine) {
-          appliedDefaultEngine = true;
-          $("engineSelect").value = "demucs";
-          $("modelSelect").value = data.ai.cuda_available ? "htdemucs_ft" : "htdemucs";
-        }
-      } else {
-        aiPill.textContent = "AI: Not Installed";
-        aiPill.className = "pill pill-warn";
-      }
-
-      const ytPill = $("pillYt");
-      const mode = data.youtube?.mode;
-      if (mode === "youtube_data_api_v3") {
-        ytPill.textContent = "YT Hub: API v3";
-        ytPill.className = "pill pill-ok";
-      } else if (mode === "ytmusicapi") {
-        ytPill.textContent = "YT Hub: Metadata";
-        ytPill.className = "pill pill-live";
-      } else {
-        ytPill.textContent = "YT Hub: Setup Needed";
-        ytPill.className = "pill pill-warn";
-      }
-      const canDownloadYoutube = Boolean(
-        data.youtube?.download_available && !data.deployment?.is_vercel
-      );
-      if (canDownloadYoutube) {
-        ytPill.textContent = "YT Hub: MP3 Ready";
-        ytPill.className = "pill pill-ok";
-      }
-      const downloadNotice = $("ytDownloadNotice");
-      if (downloadNotice) {
-        const noticeText = $("ytDownloadNoticeText");
-        if (data.deployment?.is_vercel) {
-          noticeText.textContent =
-            "Unduh MP3 tidak dijalankan langsung di Vercel. Jalankan backend di komputer/server persistent, lalu hubungkan lewat tombol 🔌 Backend.";
-          downloadNotice.classList.remove("hidden");
-        } else if (!data.youtube?.download_available) {
-          noticeText.textContent =
-            "Unduh MP3 belum siap di backend ini. Pastikan yt-dlp dan FFmpeg terpasang.";
-          downloadNotice.classList.remove("hidden");
-        } else {
-          downloadNotice.classList.add("hidden");
-        }
-      }
-
-      const isVercel = Boolean(data.deployment?.is_vercel);
-      const canEditKey = data.deployment?.can_edit_api_key !== false;
-      const vercelNotice = $("vercelStudioNotice");
-      if (vercelNotice) vercelNotice.classList.toggle("hidden", !isVercel);
-      const fileInput = $("audioFileInput");
-      if (fileInput) fileInput.disabled = isVercel;
-      const btnYtKey = $("btnToggleYtSettings");
-      if (btnYtKey) btnYtKey.classList.toggle("hidden", !canEditKey);
-      if (!canEditKey && $("ytSettingsBox")) $("ytSettingsBox").classList.add("hidden");
-
-      updateEngineUI();
-    } catch (err) {
-      console.error(err);
+  async function loadHealth(retries = 2) {
+    const aiPill = $("pillAi");
+    if (aiPill) {
+      aiPill.textContent = "AI: Checking…";
+      aiPill.className = "pill pill-warn";
     }
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const res = await fetch(apiUrl("/api/health"), { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        healthState = data;
+
+        if (data.ai && data.ai.demucs_available) {
+          aiPill.textContent = data.ai.cuda_available
+            ? `AI: Demucs (${data.ai.gpu_name || "CUDA"})`
+            : "AI: Demucs (CPU)";
+          aiPill.className = "pill pill-ok";
+          // Zero-work best-quality default: switch to AI Demucs once detected
+          if (!appliedDefaultEngine) {
+            appliedDefaultEngine = true;
+            $("engineSelect").value = "demucs";
+            $("modelSelect").value = data.ai.cuda_available ? "htdemucs_ft" : "htdemucs";
+          }
+        } else {
+          aiPill.textContent = "AI: Not Installed";
+          aiPill.className = "pill pill-warn";
+        }
+
+        const ytPill = $("pillYt");
+        const mode = data.youtube?.mode;
+        if (mode === "youtube_data_api_v3") {
+          ytPill.textContent = "YT Hub: API v3";
+          ytPill.className = "pill pill-ok";
+        } else if (mode === "ytmusicapi") {
+          ytPill.textContent = "YT Hub: Metadata";
+          ytPill.className = "pill pill-live";
+        } else {
+          ytPill.textContent = "YT Hub: Setup Needed";
+          ytPill.className = "pill pill-warn";
+        }
+        const canDownloadYoutube = Boolean(
+          data.youtube?.download_available && !data.deployment?.is_vercel
+        );
+        if (canDownloadYoutube) {
+          ytPill.textContent = "YT Hub: MP3 Ready";
+          ytPill.className = "pill pill-ok";
+        }
+        const downloadNotice = $("ytDownloadNotice");
+        if (downloadNotice) {
+          const noticeText = $("ytDownloadNoticeText");
+          if (data.deployment?.is_vercel) {
+            noticeText.textContent =
+              "Unduh MP3 tidak dijalankan langsung di Vercel. Jalankan backend di komputer/server persistent, lalu hubungkan lewat tombol 🔌 Backend.";
+            downloadNotice.classList.remove("hidden");
+          } else if (!data.youtube?.download_available) {
+            noticeText.textContent =
+              "Unduh MP3 belum siap di backend ini. Pastikan yt-dlp dan FFmpeg terpasang.";
+            downloadNotice.classList.remove("hidden");
+          } else {
+            downloadNotice.classList.add("hidden");
+          }
+        }
+
+        const isVercel = Boolean(data.deployment?.is_vercel);
+        const canEditKey = data.deployment?.can_edit_api_key !== false;
+        const vercelNotice = $("vercelStudioNotice");
+        if (vercelNotice) vercelNotice.classList.toggle("hidden", !isVercel);
+        const fileInput = $("audioFileInput");
+        if (fileInput) fileInput.disabled = isVercel;
+        const btnYtKey = $("btnToggleYtSettings");
+        if (btnYtKey) btnYtKey.classList.toggle("hidden", !canEditKey);
+        if (!canEditKey && $("ytSettingsBox")) $("ytSettingsBox").classList.add("hidden");
+
+        updateEngineUI();
+        return true;
+      } catch (err) {
+        console.error(`Health check attempt ${attempt + 1} failed:`, err);
+        if (attempt < retries) {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+    }
+    if (aiPill) {
+      aiPill.textContent = backendBaseUrl ? "AI: Unreachable" : "AI: Offline";
+      aiPill.className = "pill pill-warn";
+    }
+    return false;
   }
 
   // ---------- Studio Upload & Engine Controls ----------
@@ -2152,12 +2168,20 @@
     } catch (_) {}
     appliedDefaultEngine = false;
     syncBackendUI();
-    await Promise.all([loadHealth(), loadPlaylists(), loadJobs(), loadBookmarks()]);
-    if ($("backendConfigBar")) $("backendConfigBar").classList.add("hidden");
-    toast(
-      backendBaseUrl ? `Connected to ${backendBaseUrl}` : "Reset ke server bawaan",
-      "success"
-    );
+    const ok = await loadHealth(2);
+    if (ok) {
+      await Promise.all([loadPlaylists(), loadJobs(), loadBookmarks()]);
+      if ($("backendConfigBar")) $("backendConfigBar").classList.add("hidden");
+      toast(
+        backendBaseUrl ? `Connected to ${backendBaseUrl}` : "Reset ke server bawaan",
+        "success"
+      );
+    } else {
+      toast(
+        "Gagal terhubung ke backend. Pastikan Cell 4 Colab masih berjalan; jika baru start, tunggu 5–10 detik lalu klik Connect lagi.",
+        "error"
+      );
+    }
   }
 
   if ($("btnToggleBackend")) {
