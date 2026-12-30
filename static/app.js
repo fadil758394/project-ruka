@@ -131,7 +131,11 @@
     }
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
-        const res = await fetch(apiUrl("/api/health"), { cache: "no-store" });
+        const fetchOpts = { cache: "no-store" };
+        if (backendBaseUrl && backendBaseUrl.includes("ngrok")) {
+          fetchOpts.headers = { "ngrok-skip-browser-warning": "true" };
+        }
+        const res = await fetch(apiUrl("/api/health"), fetchOpts);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         healthState = data;
