@@ -282,14 +282,20 @@ def run_rvc_voice_cover(
             if importlib.util.find_spec("infer_rvc_python"):
                 from infer_rvc_python import BaseLoader
                 converter = BaseLoader(only_cpu=device == "cpu")
-                converter.apply_conf(
-                    tag="studio", file_model=str(pth_path),
-                    file_index=str(index_path) if index_path else "",
-                    pitch_algo=safe_f0_method, pitch_lvl=clamped_pitch,
-                    index_influence=clamped_index,
-                )
-                samples, rate = converter.generate_from_cache(audio_data=str(vocals_path), tag="studio")
-                sf.write(tmp_out, samples, rate)
+                try:
+                    converter.apply_conf(
+                        tag="studio", file_model=str(pth_path),
+                        file_index=str(index_path) if index_path else "",
+                        pitch_algo=safe_f0_method, pitch_lvl=clamped_pitch,
+                        index_influence=clamped_index,
+                    )
+                    samples, rate = converter.generate_from_cache(audio_data=str(vocals_path), tag="studio")
+                    sf.write(tmp_out, samples, rate)
+                finally:
+                    try:
+                        converter.unload_models()
+                    except Exception:
+                        pass
             else:
                 if not importlib.util.find_spec("rvc_python"):
                     raise RuntimeError("RVC is not installed. Run Project Ruka AI Setup.")

@@ -393,6 +393,9 @@ def download_youtube_mp3(video_id: str) -> dict[str, Any]:
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "socket_timeout": 20,
+        "retries": 2,
+        "fragment_retries": 2,
         "ffmpeg_location": ffmpeg,
         "postprocessors": [
             {
@@ -412,7 +415,14 @@ def download_youtube_mp3(video_id: str) -> dict[str, Any]:
             title = str(info.get("title") or video_id)
     except Exception as exc:
         shutil.rmtree(temp_dir, ignore_errors=True)
-        raise RuntimeError(f"YouTube audio download failed: {exc}") from exc
+        msg = str(exc)
+        low = msg.lower()
+        if "confirm you" in low and "bot" in low:
+            raise RuntimeError(
+                "YouTube memblokir download otomatis dari IP Google Colab (bot check). "
+                "Upload file audio langsung dari perangkatmu atau jalankan backend di PC lokal."
+            ) from exc
+        raise RuntimeError(f"YouTube audio download failed: {msg}") from exc
 
     mp3_files = [
         path

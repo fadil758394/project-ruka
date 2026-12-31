@@ -42,6 +42,23 @@
     }
     return _nativeFetch(input, init);
   }
+
+  async function readJsonSafe(res) {
+    const raw = await res.text();
+    const ct = res.headers.get("content-type") || "";
+    const looksHtml = raw.trimStart().startsWith("<") || ct.includes("text/html");
+    if (looksHtml) {
+      throw new Error(
+        `Server mengembalikan halaman HTML (HTTP ${res.status}), bukan JSON. ` +
+        `Pastikan backend GPU Colab/lokal masih berjalan & sudah di-update (jalankan ulang Cell 1 & Cell 4 di Colab).`
+      );
+    }
+    try {
+      return raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      throw new Error(`Respons server tidak valid (HTTP ${res.status}): ${raw.slice(0, 120)}`);
+    }
+  }
   const fmtTime = (sec) => {
     if (!Number.isFinite(sec) || sec < 0) return "0:00";
     const m = Math.floor(sec / 60);
@@ -1984,8 +2001,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Gagal memproses audio YouTube");
+      const data = await readJsonSafe(res);
+      if (!res.ok) throw new Error(data.detail || `Gagal memproses audio YouTube (HTTP ${res.status})`);
 
       toast(`Separasi AI dimulai: ${data.title}`, "success");
       pollJob(data.id);
@@ -2687,7 +2704,7 @@
         badge.textContent = `RVC Ready (${rvcModels.length} model)`;
         badge.className = "pill pill-ok small";
       } else {
-        badge.textContent = "rvc-python belum terpasang";
+        badge.textContent = "RVC belum terpasang";
         badge.className = "pill pill-warn small";
       }
     }
@@ -2752,7 +2769,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name: name || "Anime Voice", url }),
         });
-        const data = await res.json();
+        const data = await readJsonSafe(res);
         if (!res.ok) throw new Error(data.detail || "Gagal mengimpor model RVC");
         rvcModels = data.models || [];
         renderRvcModels();
@@ -2784,7 +2801,7 @@
       btn.textContent = "Uploading…";
       try {
         const res = await fetch(apiUrl("/api/rvc/models/upload"), { method: "POST", body: fd });
-        const data = await res.json();
+        const data = await readJsonSafe(res);
         if (!res.ok) throw new Error(data.detail || "Gagal upload model RVC");
         rvcModels = data.models || [];
         renderRvcModels();
@@ -2811,7 +2828,7 @@
         const res = await fetch(apiUrl(`/api/rvc/models/${encodeURIComponent(modelId)}`), {
           method: "DELETE",
         });
-        const data = await res.json();
+        const data = await readJsonSafe(res);
         if (!res.ok) throw new Error(data.detail || "Gagal menghapus model");
         rvcModels = data.models || [];
         renderRvcModels();
@@ -2847,7 +2864,7 @@
             index_rate: Number($("rvcIndexSlider")?.value || 0.75),
           }),
         });
-        const data = await res.json();
+        const data = await readJsonSafe(res);
         if (!res.ok) throw new Error(data.detail || "Konversi RVC gagal");
         toast(`AI Cover selesai! (${data.job?.rvc?.model_name || modelId})`, "success");
         if (statusEl) statusEl.textContent = `✅ Selesai (${data.job?.rvc?.model_name || modelId})`;
