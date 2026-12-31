@@ -1,4 +1,4 @@
-const SHELL_CACHE = "ruka-shell-v5";
+const SHELL_CACHE = "ruka-shell-v7";
 const AUDIO_CACHE = "ruka-cloud-audio-v1";
 const MAX_CACHED_AUDIO = 24;
 
@@ -6,6 +6,7 @@ const SHELL_ASSETS = [
   "/",
   "/static/styles.css",
   "/static/app.js",
+  "/static/invite.js",
   "/static/vocal-guide.js",
   "/static/live-reducer.js",
   "/static/manifest.json",
@@ -47,6 +48,8 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
+
+  if (url.pathname.startsWith("/storage/v1/object/sign/")) return;
 
   // Cache-first for Cloud Storage MP3 stems (Supabase Storage / R2) to save monthly egress
   const isCloudMp3 =

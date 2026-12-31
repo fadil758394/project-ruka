@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - packaging/windows/**
+      - static/**
+      - tests/invite.test.js
       - .github/workflows/windows-installer.yml
 
 permissions:
@@ -20,6 +22,8 @@ jobs:
         with:
           python-version: '3.13'
           architecture: x64
+      - name: Check private invite handling
+        run: node --test tests/invite.test.js
       - name: Build standalone installer
         shell: pwsh
         run: |

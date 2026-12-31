@@ -55,12 +55,18 @@ When deployed on Vercel (`IS_VERCEL=True`), **Local AI Studio** file upload/sepa
 
 ## Windows installer (x64)
 
-Run Project-Ruka-Setup.exe and open **Project Ruka** from Start. The console
-starts a local server at http://127.0.0.1:8000 and opens your default browser.
-Keep the console open while using the studio. Press Ctrl+C to quit before
-updating or uninstalling. If port 8000 is occupied, close the other instance.
+Run Project-Ruka-Setup.exe and leave **Create a Project Ruka Studio desktop
+shortcut** checked. Double-click **Project Ruka Studio**, or choose **Project
+Ruka** from Start. The v0.3 desktop window uses Microsoft Edge WebView2.
+It starts the local studio automatically. Wait for active jobs to finish before
+closing the window. Closing stops the server it started. If a studio was
+already running on port 8000, it stays running.
 
-The v0.2 installer includes offline Fast DSP. Leave **Download AI engines**
+For browser tab capture or if WebView2 is unavailable, choose **Project Ruka
+Browser** from Start. Keep that console open and press Ctrl+C to stop it.
+Close both modes before updating or uninstalling.
+
+The installer includes offline Fast DSP. Leave **Download AI engines**
 checked to install Demucs, Whisper and RVC in a private Python environment.
 Allow several GB for downloads and additional space for caches and models.
 Setup checks NVIDIA memory, compute capability and driver version, then tests
@@ -81,3 +87,56 @@ profile may remain. The setup shortcut can also upgrade a DSP-only install.
 The library and settings live in the installation folder under storage.
 Uninstalling leaves user-created data there. Back up storage before upgrading.
 See [Windows build instructions](packaging/windows/README.md) for maintainers.
+
+## Private karaoke invites (v0.3)
+
+**Listener** — In Studio, scroll to Cloud Karaoke Library, enter your
+`RUKA-XXXX-XXXX-XXXX-XXXX` code and choose **Join library**. Use
+**Play** or **+ Queue**. **Leave** clears the invite from the studio session.
+No Firebase or Supabase credentials are required. Legacy signed links still work until expiry. Treat the code as a password.
+Anyone who gets it can listen, download and forward the shared instrumentals.
+
+**Owner** — Use the source checkout on a trusted Windows PC with the local
+studio dependencies installed. Use a private Supabase bucket named
+`ruka-friends` with no public read policies. Keep SUPABASE_URL and
+SUPABASE_SECRET_KEY in the ignored `ruka-cloud-keys/.env` on that PC.
+Never distribute this folder or its backups. Do not put these keys into the
+listener installer or send them to a friend.
+
+For a new owner checkout, install the desktop dependencies and enroll the
+current Windows account once. Enrollment restricts the key folder and its
+RAR backup to that account and SYSTEM. Use a trusted checkout and lock
+Windows when away. Anyone using the unlocked account can manage invites.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --target .venv/desktop -r packaging/windows/desktop.lock
+.\tools\enroll_owner.ps1
+.\.venv\Scripts\pythonw.exe tools/studio.pyw
+```
+
+1. In the source desktop app, process authorized tracks locally. Choose
+   **Owner → Private library**. This native menu is absent from the browser
+   and listener installer. The old batch shortcut also opens the studio.
+2. Check **Share** beside the tracks you want, edit the titles, choose
+   **Create and copy 7-day code**, and confirm the upload.
+3. Send the clipboard code privately. Clear the clipboard and any clipboard
+   history. Make a separate invite per person for independent revocation.
+4. Revoke an invite in the owner tool to delete its catalog and MP3 copies.
+   Keep the local invite records until then. Storage persists after expiry.
+   Cached copies may remain available after deletion. Downloads cannot be recalled.
+
+For an existing invite, select its row and click **Copy code**. This preserves
+the original expiry and shares no additional songs. Codes can be pasted with
+or without the RUKA prefix and hyphens. The owner record stores the code on
+the enrolled PC. Keep the entire keys folder private.
+
+The listener uses the project’s public Supabase endpoint to fetch a small
+encrypted file in `ruka-codes`, then decrypts the signed catalog URL locally
+using the code. Only sealed lookup files belong in this bucket. The catalog
+and audio remain in the private `ruka-friends` bucket. Revocation removes
+both the lookup and private objects. Previously cached copies may persist.
+
+Each invite is a snapshot. Later changes require a new invite. Sharing new
+copies uses storage and bandwidth. This workflow leaves existing Firestore
+entries and legacy public audio unchanged. The older **Publish** workflow
+is separate and may share originals, vocals and metadata via public URLs.

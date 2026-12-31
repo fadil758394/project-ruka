@@ -13,7 +13,10 @@ if ($LASTEXITCODE) { throw "Dependency install failed" }
 git archive --format=zip -o "$stage-source.zip" HEAD app static
 if ($LASTEXITCODE) { throw "Source export failed" }
 Expand-Archive "$stage-source.zip" $stage
-Copy-Item "$PSScriptRoot\launch.py" $stage
+Copy-Item "$PSScriptRoot\launch.py","$PSScriptRoot\desktop.pyw","$PSScriptRoot\Ruka.ico" $stage
+# Pure Python and shared .NET assets only. Both runtime locks already supply cffi and typing-extensions.
+python -m pip install --no-deps --no-compile --target "$stage\desktop" -r "$PSScriptRoot\desktop.lock"
+if ($LASTEXITCODE) { throw "Desktop dependency install failed" }
 Copy-Item "$PSScriptRoot\setup_ai.py","$PSScriptRoot\ai.lock" $stage
 $wheel = "$stage-uv.zip"
 Invoke-WebRequest "https://files.pythonhosted.org/packages/bf/58/06a44d31faa6c149eb8ff52b5f8788a1a7ab49a99600d648c49c96d0f53d/uv-0.14.0-py3-none-win_amd64.whl" -OutFile $wheel -UseBasicParsing
