@@ -2608,7 +2608,7 @@
         badge.textContent = `RVC Ready (${rvcModels.length} model)`;
         badge.className = "pill pill-ok small";
       } else {
-        badge.textContent = "rvc-python belum terpasang";
+        badge.textContent = "RVC belum terpasang";
         badge.className = "pill pill-warn small";
       }
     }
