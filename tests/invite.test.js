@@ -32,3 +32,27 @@ test("expired catalog cannot be replayed", async () => {
     ok:true, json:() => ({expires: 1, tracks: []})
   })), /expired/);
 });
+
+test("codes use an encrypted lookup and accept spaces, lowercase and optional prefix", async () => {
+  const raw = "ABCDEFGHJKLM2345";
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const info = Buffer.from("ruka-catalog-v1");
+  const seed = await crypto.subtle.importKey("raw", Buffer.from(raw), "HKDF", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({name:"HKDF", hash:"SHA-256", salt:iv, info}, seed,
+    {name:"AES-GCM", length:256}, false, ["encrypt"]);
+  const encrypted = await crypto.subtle.encrypt({name:"AES-GCM", iv, additionalData:info}, key, Buffer.from(link));
+  const payload = Buffer.concat([iv, Buffer.from(encrypted)]);
+  const request = async (url, opts) => {
+    if (url.startsWith(base)) return reply(audio)(url, opts);
+    assert.match(new URL(url).pathname, /^\/storage\/v1\/object\/public\/ruka-codes\/[0-9a-f]{64}\.bin$/);
+    assert.equal(opts.cache, "no-store");
+    assert.ok(!url.includes(raw));
+    return {ok:true, arrayBuffer:async () => payload};
+  };
+  for (const code of ["RUKA-ABCD-EFGH-JKLM-2345", "abcd efgh jklm 2345", raw]) {
+    assert.equal((await RukaInvite.read(code, request))[0].title, "Test");
+  }
+  payload[13] ^= 1;
+  await assert.rejects(RukaInvite.read(raw, request));
+  await assert.rejects(RukaInvite.read("RUKA-NOPE", request), /Invalid/);
+});

@@ -42,3 +42,37 @@ def test_release_export_excludes_owner_modules():
     build = (source / "packaging/windows/build.ps1").read_text()
     assert "HEAD app static" in build
     assert "owner_menu" not in build and "ruka-cloud-keys" not in build
+
+
+def test_legacy_code_preserves_expiry_and_revokes_both_objects(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from tools import invite_codes
+
+    monkeypatch.setattr(friends, "KEYS", tmp_path)
+    monkeypatch.setattr(friends, "require_owner", lambda: None)
+    client = object.__new__(friends.Library)
+    client.base = "https://unkvbzkhjlcacervpcpw.supabase.co/storage/v1"
+    client.headers = {}
+    client.check = Mock()
+    client.request = Mock()
+    client.sign = Mock(return_value="private-catalog")
+    group = "b" * 32
+    path = tmp_path / f"invite-{group}.json"
+    expiry = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    path.write_text(json.dumps({"count": 2, "expires": expiry}))
+    with patch.object(friends.httpx, "post", return_value=SimpleNamespace(is_success=True)) as upload:
+        _, code = client.copy_code(group)
+        assert len(code) == 24 and code.startswith("RUKA-")
+        assert client.copy_code(group) == (group, code)
+        assert upload.call_count == 1
+        assert b"private-catalog" not in upload.call_args.kwargs["content"]
+        assert invite_codes.filename(code) in upload.call_args.args[0]
+        assert 0 < client.sign.call_args.args[1] <= 3600
+        assert json.loads(path.read_text())["expires"] == expiry
+    client.revoke(group)
+    assert not path.exists()
+    assert [call.args[1] for call in client.request.call_args_list] == [
+        "/object/ruka-friends", "/object/ruka-codes"]

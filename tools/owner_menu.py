@@ -1,4 +1,5 @@
 """Native controls only. No owner actions are exported to the web page."""
+from datetime import datetime, timezone
 import json
 import threading
 import traceback
@@ -50,7 +51,7 @@ def show_library(parent):
         return control
 
     add(ui.Label(), 18, 14, 676, 46,
-        "Select instrumental tracks and edit the titles friends will see. Only these titles and MP3s are shared. Anyone with the link can save or forward them.")
+        "Select instrumental tracks and edit the titles friends will see. Only these titles and MP3s are shared. Anyone with the code can save or forward them.")
     grid = add(ui.DataGridView(), 18, 65, 672, 190)
     grid.AllowUserToAddRows = grid.AllowUserToDeleteRows = False
     grid.RowHeadersVisible = False
@@ -67,15 +68,16 @@ def show_library(parent):
         row = grid.Rows[grid.Rows.Add()]
         row.Cells[0].Value = False
         row.Cells[1].Value = title
-    publish = add(ui.Button(), 18, 265, 275, 38, "Create 7-day invite and copy link")
+    publish = add(ui.Button(), 18, 265, 275, 38, "Create and copy 7-day code")
     publish.Enabled = bool(tracks)
     status = add(ui.Label(), 308, 270, 380, 42, "" if tracks else "Process a local track first.")
     add(ui.Label(), 18, 315, 670, 26, "Existing invites and stored copies")
     invites = add(ui.ListBox(), 18, 345, 672, 90)
     groups = []
-    revoke = add(ui.Button(), 18, 442, 256, 35, "Revoke and delete shared copies")
+    copy_code = add(ui.Button(), 18, 442, 175, 35, "Copy code")
+    revoke = add(ui.Button(), 205, 442, 268, 35, "Revoke and delete shared copies")
     add(ui.Label(), 18, 488, 665, 56,
-        "Expiry stops new access but leaves stored copies until you revoke. Cached and saved copies may remain. Send links privately and clear your clipboard after sharing.")
+        "Expiry stops new access but leaves stored copies until you revoke. Cached and saved copies may remain. Send codes privately and clear your clipboard after sharing.")
 
     def refresh():
         invites.Items.Clear()
@@ -85,7 +87,7 @@ def show_library(parent):
             group = record.stem[7:]
             groups.append(group)
             invites.Items.Add(f"{group[:8]}     {data['count']} tracks     expires {data['expires'][:16]} UTC")
-        revoke.Enabled = bool(groups)
+        copy_code.Enabled = revoke.Enabled = bool(groups)
 
     def confirm(text):
         return ui.MessageBox.Show(dialog, text, "Private library", ui.MessageBoxButtons.YesNo,
@@ -93,7 +95,7 @@ def show_library(parent):
 
     def run(task):
         dialog.ControlBox = False
-        grid.Enabled = invites.Enabled = publish.Enabled = revoke.Enabled = False
+        grid.Enabled = invites.Enabled = publish.Enabled = copy_code.Enabled = revoke.Enabled = False
         status.Text = "Updating private storage..."
 
         def work():
@@ -113,12 +115,12 @@ def show_library(parent):
                 elif result is True:
                     status.Text = "Shared copies removed."
                 else:
-                    group, link = result
+                    group, code = result
                     try:
-                        ui.Clipboard.SetText(link)
-                        status.Text = f"Invite {group[:8]} copied to clipboard."
+                        ui.Clipboard.SetText(code)
+                        status.Text = f"Code copied for invite {group[:8]}."
                     except Exception:
-                        status.Text = f"Clipboard busy. Revoke {group[:8]} and try again."
+                        status.Text = f"Clipboard busy. Select {group[:8]} and retry Copy code."
                     for row in grid.Rows:
                         row.Cells[0].Value = False
 
@@ -144,6 +146,18 @@ def show_library(parent):
         if confirm(f"Delete invite {group[:8]} and its shared copies? Local files will stay intact."):
             run(lambda: friends.Library().revoke(group) is None)
 
+    def copy_existing(sender, event):
+        if invites.SelectedIndex < 0:
+            status.Text = "Select an invite first."
+            return
+        group = groups[invites.SelectedIndex]
+        data = json.loads((friends.KEYS / f"invite-{group}.json").read_text())
+        if datetime.fromisoformat(data["expires"]) <= datetime.now(timezone.utc):
+            status.Text = "Expired. Create a new invite."
+            return
+        run(lambda: friends.Library().copy_code(group))
+
+    copy_code.Click += copy_existing
     publish.Click += create
     revoke.Click += remove
     refresh()

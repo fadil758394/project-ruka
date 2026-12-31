@@ -15,9 +15,11 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.separator import get_ffmpeg_binary
+from tools import invite_codes
 
 KEYS = ROOT / "ruka-cloud-keys"
 BUCKET = "ruka-friends"
+CODES = "ruka-codes"
 WEEK = 7 * 86400
 
 
@@ -89,21 +91,59 @@ class Library:
         if not response.is_success:
             raise RuntimeError(f"Upload returned HTTP {response.status_code}")
 
-    def sign(self, path):
+    def sign(self, path, seconds=WEEK):
         endpoint = f"/object/sign/{BUCKET}/{path}"
-        signed = self.request("POST", endpoint, json={"expiresIn": WEEK}).json()["signedURL"]
+        signed = self.request("POST", endpoint, json={"expiresIn": seconds}).json()["signedURL"]
         if not signed.startswith(endpoint + "?token="):
             raise RuntimeError("Unexpected signed path")
         return self.base + signed
+
+    def copy_code(self, group):
+        require_owner()
+        if not re.fullmatch("[0-9a-f]{32}", group):
+            raise ValueError("Unknown invite")
+        record = KEYS / f"invite-{group}.json"
+        data = json.loads(record.read_text())
+        expiry = datetime.fromisoformat(data["expires"])
+        remaining = int((expiry - datetime.now(timezone.utc)).total_seconds())
+        if remaining < 1:
+            raise TimeoutError("Invite expired")
+        self.check()
+        if self.base != "https://unkvbzkhjlcacervpcpw.supabase.co/storage/v1":
+            raise RuntimeError("Owner project does not match the listener configuration")
+        if data.get("code"):
+            return group, data["code"]
+        code = invite_codes.generate()
+        path = invite_codes.filename(code)
+        signed = self.sign(f"{group}/library.json", remaining)
+        payload = invite_codes.seal(code, signed)
+        response = httpx.post(f"{self.base}/object/{CODES}/{path}", content=payload,
+                              headers={**self.headers, "Content-Type": "application/octet-stream",
+                                       "Cache-Control": "0"}, timeout=30)
+        if not response.is_success:
+            raise RuntimeError("Code registration failed")
+        try:
+            data["code"] = code
+            temp = record.with_suffix(".tmp")
+            temp.write_text(json.dumps(data))
+            temp.replace(record)
+        except Exception:
+            self.request("DELETE", f"/object/{CODES}", json={"prefixes": [path]})
+            raise
+        return group, code
 
     def revoke(self, group):
         require_owner()
         if not re.fullmatch("[0-9a-f]{32}", group):
             raise ValueError("Unknown invite")
         record = KEYS / f"invite-{group}.json"
-        count = json.loads(record.read_text())["count"]
+        data = json.loads(record.read_text())
+        count = data["count"]
         files = [f"{group}/library.json"] + [f"{group}/{i}.mp3" for i in range(count)]
         self.request("DELETE", f"/object/{BUCKET}", json={"prefixes": files})
+        if data.get("code"):
+            filename = invite_codes.filename(data["code"])
+            self.request("DELETE", f"/object/{CODES}", json={"prefixes": [filename]})
         record.unlink()
 
     def create(self, tracks):
@@ -127,7 +167,7 @@ class Library:
                     items.append({"title": title, "instrumental_url": self.sign(path)})
             catalog = f"{group}/library.json"
             self.upload(catalog, json.dumps({"tracks": items, "expires": int(expiry.timestamp())}).encode(), "application/json")
-            return group, self.sign(catalog)
+            return self.copy_code(group)
         except Exception:
             self.revoke(group)
             raise

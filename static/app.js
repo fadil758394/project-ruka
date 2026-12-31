@@ -2574,6 +2574,9 @@
     syncCloudFolderFilterOptions();
   }
 
+  $("friendLink").addEventListener("keydown", event => {
+    if (event.key === "Enter") $("joinFriends").click();
+  });
   $("joinFriends").addEventListener("click", async () => {
     const link = $("friendLink").value.trim();
     if (!link) return;
@@ -2603,7 +2606,7 @@
         if (version !== cloudVersion) return;
         clearInvite();
         renderJobsList();
-        $("cloudTracksList").textContent = "Invite unavailable. Check your connection or request a new link.";
+        $("cloudTracksList").textContent = "Invite unavailable. Check your code and connection, or request a new invite.";
       }
       return;
     }

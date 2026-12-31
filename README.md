@@ -90,10 +90,10 @@ See [Windows build instructions](packaging/windows/README.md) for maintainers.
 
 ## Private karaoke invites (v0.3)
 
-**Listener** — In Studio, scroll to Cloud Karaoke Library, paste a trusted
-seven-day invite into the private field and choose **Open invite**. Use
+**Listener** — In Studio, scroll to Cloud Karaoke Library, enter your
+`RUKA-XXXX-XXXX-XXXX-XXXX` code and choose **Join library**. Use
 **Play** or **+ Queue**. **Leave** clears the invite from the studio session.
-No Firebase or Supabase credentials are required. A link is a bearer token.
+No Firebase or Supabase credentials are required. Legacy signed links still work until expiry. Treat the code as a password.
 Anyone who gets it can listen, download and forward the shared instrumentals.
 
 **Owner** — Use the source checkout on a trusted Windows PC with the local
@@ -118,12 +118,23 @@ Windows when away. Anyone using the unlocked account can manage invites.
    **Owner → Private library**. This native menu is absent from the browser
    and listener installer. The old batch shortcut also opens the studio.
 2. Check **Share** beside the tracks you want, edit the titles, choose
-   **Create 7-day invite and copy link**, and confirm the upload.
-3. Send the clipboard link privately. Clear the clipboard and any clipboard
+   **Create and copy 7-day code**, and confirm the upload.
+3. Send the clipboard code privately. Clear the clipboard and any clipboard
    history. Make a separate invite per person for independent revocation.
 4. Revoke an invite in the owner tool to delete its catalog and MP3 copies.
    Keep the local invite records until then. Storage persists after expiry.
    Cached copies may remain available after deletion. Downloads cannot be recalled.
+
+For an existing invite, select its row and click **Copy code**. This preserves
+the original expiry and shares no additional songs. Codes can be pasted with
+or without the RUKA prefix and hyphens. The owner record stores the code on
+the enrolled PC. Keep the entire keys folder private.
+
+The listener uses the project’s public Supabase endpoint to fetch a small
+encrypted file in `ruka-codes`, then decrypts the signed catalog URL locally
+using the code. Only sealed lookup files belong in this bucket. The catalog
+and audio remain in the private `ruka-friends` bucket. Revocation removes
+both the lookup and private objects. Previously cached copies may persist.
 
 Each invite is a snapshot. Later changes require a new invite. Sharing new
 copies uses storage and bandwidth. This workflow leaves existing Firestore
