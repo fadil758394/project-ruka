@@ -22,6 +22,7 @@ import soundfile as sf
 from scipy import signal
 
 from .config import JOBS_DIR, JOBS_INDEX_FILE, PLAYLISTS_FILE, UPLOADS_DIR
+from .notifications import notify_desktop
 
 _JOBS_LOCK = threading.Lock()
 _JOBS: dict[str, dict[str, Any]] = {}
@@ -670,12 +671,20 @@ def _execute_job(job_id: str) -> None:
             elapsed_sec=elapsed,
             stems=all_stems,
         )
+        notify_desktop(
+            "Instrumental Ready — PROJECT RUKA",
+            f"{job.get('title', 'Track')} finished in {elapsed}s.",
+        )
     except Exception as exc:
         _update_job(
             job_id,
             status="failed",
             message="Separation failed",
             error=str(exc),
+        )
+        notify_desktop(
+            "Separation Failed — PROJECT RUKA",
+            f"{job.get('title', 'Track')}: {str(exc)[:120]}",
         )
 
 

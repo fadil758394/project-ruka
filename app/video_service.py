@@ -21,6 +21,7 @@ import soundfile as sf
 
 from .config import JOBS_DIR, VIDEO_INDEX_FILE, VIDEOS_DIR
 from .lyrics_service import romanize_japanese_line
+from .notifications import notify_desktop
 from .separator import get_ffmpeg_binary, get_job
 
 _VIDEO_LOCK = threading.Lock()
@@ -1867,10 +1868,18 @@ def _execute_video_job(video_id: str) -> None:
                 youtube_meta=yt_meta,
                 files=files,
             )
+            notify_desktop(
+                "YouTube MP4 Ready — PROJECT RUKA",
+                f"{rec['title']} rendered in {elapsed}s ({rec['width']}×{rec['height']}).",
+            )
     except Exception as exc:
         _update_video_job(
             video_id,
             status="failed",
             message="Render failed",
             error=str(exc),
+        )
+        notify_desktop(
+            "Video Render Failed — PROJECT RUKA",
+            f"{rec['title']}: {str(exc)[:120]}",
         )

@@ -1039,6 +1039,7 @@
   // ---------- Render Video ----------
   $("btnRenderVideo").addEventListener("click", async () => {
     if (!currentSourceJobId) return;
+    window.RukaNotify?.requestPermission();
     const fd = new FormData();
     fd.append("job_id", currentSourceJobId);
     fd.append("title", $("videoTitleInput").value.trim());
@@ -1100,11 +1101,13 @@
         if (job.status === "completed") {
           clearInterval(videoPollTimer);
           toast(`Video ready: ${job.title}`, "success");
+          window.RukaNotify?.send("YouTube MP4 Ready", `${job.title} — ${job.message || "Done!"}`, true);
           updateRenderButtonState();
           await loadRenderedVideos();
         } else if (job.status === "failed") {
           clearInterval(videoPollTimer);
           toast(job.error || "Render failed", "error");
+          window.RukaNotify?.send("Video Render Failed", `${job.title}: ${job.error || "Error"}`, false);
           $("videoRenderProgressText").textContent = `Failed: ${job.error || "Unknown error"}`;
           updateRenderButtonState();
           loadRenderedVideos();

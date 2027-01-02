@@ -316,6 +316,7 @@
   // Start Separation Job
   $("btnStartSeparate").addEventListener("click", async () => {
     if (!selectedFile) return;
+    window.RukaNotify?.requestPermission();
 
     const fd = new FormData();
     fd.append("file", selectedFile);
@@ -367,6 +368,7 @@
           activePollTimer = null;
           activePollJobId = null;
           toast(`Ready: ${job.title}`, "success");
+          window.RukaNotify?.send("Instrumental Ready", `${job.title} — ${job.message || "Done!"}`, true);
           updateSynthesisDownloadBox(job);
           updateEngineUI();
           await loadJobs();
@@ -376,6 +378,7 @@
           activePollTimer = null;
           activePollJobId = null;
           toast(job.error || "Separation failed", "error");
+          window.RukaNotify?.send("Separation Failed", `${job.title}: ${job.error || "Error"}`, false);
           $("jobProgressText").textContent = `Failed: ${job.error || "Unknown error"}`;
           updateEngineUI();
           loadJobs();
