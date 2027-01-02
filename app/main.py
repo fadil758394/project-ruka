@@ -937,7 +937,7 @@ async def api_render_video(
             font_name=font_name,
             karaoke_style=karaoke_style,
             visualizer=visualizer,
-            lyric_scale=max(0.7, min(1.35, float(lyric_scale))),
+            lyric_scale=max(0.7, min(1.5, float(lyric_scale))),
             show_romaji=show_romaji,
             show_prev_next=show_prev_next,
             show_title_card=show_title_card,

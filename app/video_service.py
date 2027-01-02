@@ -880,12 +880,12 @@ def _append_pitch_guide_events(
     track_x = box_x + axis_w
     box_w = width - margin_x * 2
     track_w = box_w - axis_w
-    box_h = int(height * (0.235 if not is_portrait else 0.155))
-    box_y = int(height * (0.088 if not is_portrait else 0.095))
+    box_h = int(height * (0.21 if not is_portrait else 0.15))
+    box_y = int(height * (0.082 if not is_portrait else 0.09))
     box_x2 = box_x + box_w
     box_y2 = box_y + box_h
-    pad_top = int(box_h * 0.11)
-    pad_bot = int(box_h * 0.19)  # Extra room under lowest bar for syllable label
+    pad_top = int(box_h * 0.10)
+    pad_bot = int(box_h * 0.21)  # Extra room under lowest bar for larger syllable label
     inner_h = max(32, box_h - pad_top - pad_bot)
 
     midis = [float(b[2]) + key_shift for b in pitch_bars if len(b) >= 3]
@@ -964,8 +964,8 @@ def _append_pitch_guide_events(
             f"{{\\an7{clip}\\move({mx1},{box_y},{mx2},{box_y})\\c&HFFFFFF&\\alpha&HD4&\\p1}}m 0 0 l 2 0 2 {box_h} 0 {box_h}{{\\p0}}"
         )
 
-    bar_h = max(10, int(round(box_h * 0.078)))
-    syllable_fs = max(16, int(round(box_h * 0.11)))
+    bar_h = max(10, int(round(box_h * 0.082)))
+    syllable_fs = max(18, int(round(box_h * 0.125)))
     usable_bars = pitch_bars[:6000]
     bar_labels = _build_pitch_bar_labels(usable_bars, cues)
     bar_dim_bgr = hex_to_ass_bgr(theme["pitch_bar"])
@@ -1074,32 +1074,32 @@ def build_ass_subtitles(
 ) -> str:
     is_portrait = height > width
     base_scale = (width / 1080.0) if is_portrait else (height / 1080.0)
-    user_scale = max(0.7, min(1.35, float(lyric_scale or 1.0)))
+    user_scale = max(0.7, min(1.5, float(lyric_scale or 1.0)))
     lscale = base_scale * user_scale
     has_any_translation = any((c.get("translation") or "").strip() for c in cues)
 
-    # Big, bold TV-karaoke readable sizes at 1080p!
-    fs_active = int(round((92 if not is_portrait else 76) * lscale))
-    fs_romaji = int(round((48 if not is_portrait else 40) * lscale))
-    fs_trans = int(round((40 if not is_portrait else 34) * lscale))
-    fs_side = int(round((46 if not is_portrait else 38) * lscale))
-    fs_title = int(round((78 if not is_portrait else 66) * base_scale))
-    fs_artist = int(round((42 if not is_portrait else 36) * base_scale))
+    # Extra-large TV/YouTube karaoke sizes at 1080p!
+    fs_active = int(round((124 if not is_portrait else 92) * lscale))
+    fs_romaji = int(round((62 if not is_portrait else 48) * lscale))
+    fs_trans = int(round((52 if not is_portrait else 40) * lscale))
+    fs_side = int(round((58 if not is_portrait else 44) * lscale))
+    fs_title = int(round((86 if not is_portrait else 72) * base_scale))
+    fs_artist = int(round((46 if not is_portrait else 38) * base_scale))
     fs_badge = int(round((26 if not is_portrait else 25) * base_scale))
-    outline_px = max(3, int(round(5.0 * lscale)))
-    shadow_px = max(2, int(round(3.0 * lscale)))
-    margin_lr = int(round(width * (0.05 if not is_portrait else 0.06)))
-    max_text_w = int(width * (0.90 if not is_portrait else 0.88))
+    outline_px = max(3, int(round(6.0 * lscale)))
+    shadow_px = max(2, int(round(3.5 * lscale)))
+    margin_lr = int(round(width * (0.03 if not is_portrait else 0.04)))
+    max_text_w = int(width * (0.94 if not is_portrait else 0.92))
 
     # Vertical anchor positions (center Y of active lyric line)
     if show_pitch_guide:
-        y_center = int(height * (0.58 if (not is_portrait and has_any_translation) else (0.60 if not is_portrait else 0.50)))
+        y_center = int(height * (0.50 if (not is_portrait and has_any_translation) else (0.54 if not is_portrait else 0.48)))
     else:
-        y_center = int(height * (0.48 if (not is_portrait and has_any_translation) else (0.51 if not is_portrait else 0.46)))
+        y_center = int(height * (0.45 if (not is_portrait and has_any_translation) else (0.49 if not is_portrait else 0.45)))
     if has_visualizer:
-        y_center = min(y_center, int(height * (0.56 if has_any_translation else 0.59)))
+        y_center = min(y_center, int(height * (0.52 if has_any_translation else 0.56)))
 
-    y_prev = y_center - int(round(fs_active * 1.15))
+    y_prev = y_center - int(round(fs_active * 1.12))
     y_romaji = y_center + int(round(fs_active * 0.78))
     y_trans = (
         (y_romaji + int(round(fs_romaji * 1.18)))
@@ -1107,14 +1107,14 @@ def build_ass_subtitles(
         else (y_center + int(round(fs_active * 0.78)))
     )
     if show_romaji and has_any_translation:
-        y_next = y_trans + int(round(fs_trans * 1.48))
+        y_next = y_trans + int(round(fs_trans * 1.40))
     elif show_romaji:
         y_next = y_romaji + int(round(fs_romaji * 1.38))
     elif has_any_translation:
-        y_next = y_trans + int(round(fs_trans * 1.42))
+        y_next = y_trans + int(round(fs_trans * 1.40))
     else:
         y_next = y_center + int(round(fs_active * 1.12))
-    y_dots = y_center - int(round(fs_active * 0.98))
+    y_dots = y_center - int(round(fs_active * 0.92))
 
     primary_fill = hex_to_ass(theme["accent"])
     text_white = hex_to_ass(theme["text_primary"])
@@ -1407,10 +1407,10 @@ def _run_ffmpeg_render(
     progress_cb=None,
 ) -> tuple[bool, str]:
     is_portrait = height > width
-    vis_w = int(width * (0.76 if not is_portrait else 0.84))
-    vis_h = int(height * (0.10 if not is_portrait else 0.08))
+    vis_w = int(width * (0.78 if not is_portrait else 0.86))
+    vis_h = int(height * (0.085 if not is_portrait else 0.07))
     vis_x = (width - vis_w) // 2
-    vis_y = int(height * (0.87 if not is_portrait else 0.84))
+    vis_y = int(height * (0.89 if not is_portrait else 0.87))
 
     # Build background filter chain
     bg_chain = [
@@ -1614,7 +1614,7 @@ def start_video_job(
         "font_name": font_name or "Meiryo",
         "karaoke_style": karaoke_style,
         "visualizer": visualizer,
-        "lyric_scale": max(0.7, min(1.35, float(lyric_scale or 1.0))),
+        "lyric_scale": max(0.7, min(1.5, float(lyric_scale or 1.0))),
         "show_romaji": bool(show_romaji),
         "show_prev_next": bool(show_prev_next),
         "show_title_card": bool(show_title_card),

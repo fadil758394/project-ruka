@@ -566,12 +566,12 @@
       const bw = w - mx * 2;
       const trackX = mx + axisW;
       const trackW = bw - axisW;
-      const bh = h * (isPortrait ? 0.155 : 0.235);
-      const by = h * (isPortrait ? 0.095 : 0.088);
-      const padTop = bh * 0.11;
-      const padBot = bh * 0.19;
+      const bh = h * (isPortrait ? 0.15 : 0.21);
+      const by = h * (isPortrait ? 0.09 : 0.082);
+      const padTop = bh * 0.10;
+      const padBot = bh * 0.21;
       const innerH = Math.max(20, bh - padTop - padBot);
-      const barH = Math.max(5, bh * 0.078);
+      const barH = Math.max(5, bh * 0.082);
 
       g.fillStyle = "rgba(9, 13, 24, 0.72)";
       g.fillRect(mx, by, bw, bh);
@@ -619,7 +619,7 @@
       }
 
       const barLabels = buildPitchBarLabels(pitchBars, previewCues);
-      const sylFs = Math.max(9, Math.round(bh * 0.11));
+      const sylFs = Math.max(10, Math.round(bh * 0.125));
 
       g.save();
       g.beginPath();
@@ -705,25 +705,25 @@
 
     const hasTrans = previewCues.some((c) => c.translation);
     let yCenter = showPitch
-      ? h * (isPortrait ? 0.50 : hasTrans ? 0.58 : 0.60)
-      : h * (isPortrait ? 0.46 : hasTrans ? 0.48 : 0.51);
-    if (hasVis) yCenter = Math.min(yCenter, h * (hasTrans ? 0.56 : 0.59));
+      ? h * (isPortrait ? 0.48 : hasTrans ? 0.50 : 0.54)
+      : h * (isPortrait ? 0.45 : hasTrans ? 0.45 : 0.49);
+    if (hasVis) yCenter = Math.min(yCenter, h * (hasTrans ? 0.52 : 0.56));
 
-    const fsAct = Math.round((isPortrait ? 76 : 92) * lscale);
-    const fsRom = Math.round((isPortrait ? 40 : 48) * lscale);
-    const fsTrans = Math.round((isPortrait ? 34 : 40) * lscale);
-    const fsDim = Math.round((isPortrait ? 38 : 46) * lscale);
-    const maxW = w * (isPortrait ? 0.88 : 0.90);
+    const fsAct = Math.round((isPortrait ? 92 : 124) * lscale);
+    const fsRom = Math.round((isPortrait ? 48 : 62) * lscale);
+    const fsTrans = Math.round((isPortrait ? 40 : 52) * lscale);
+    const fsDim = Math.round((isPortrait ? 44 : 58) * lscale);
+    const maxW = w * (isPortrait ? 0.92 : 0.94);
 
     if (showIntroNow && title) {
-      g.font = `700 ${Math.round((isPortrait ? 66 : 78) * scale)}px ${font}`;
+      g.font = `700 ${Math.round((isPortrait ? 72 : 86) * scale)}px ${font}`;
       g.lineWidth = Math.max(2, 6 * scale);
       g.strokeStyle = "rgba(0,0,0,0.7)";
       g.strokeText(title, cx, h * (showPitch ? 0.50 : 0.45), maxW);
       g.fillStyle = theme.text_primary;
       g.fillText(title, cx, h * (showPitch ? 0.50 : 0.45), maxW);
       if (artist) {
-        g.font = `500 ${Math.round((isPortrait ? 36 : 42) * scale)}px ${font}`;
+        g.font = `500 ${Math.round((isPortrait ? 38 : 46) * scale)}px ${font}`;
         g.fillStyle = theme.accent;
         g.fillText(artist, cx, h * (showPitch ? 0.59 : 0.55), maxW);
       }
@@ -732,7 +732,7 @@
       if (showPrevNext && activeIdx > 0) {
         g.font = `500 ${fsDim}px ${font}`;
         g.fillStyle = theme.text_dim + "cc";
-        g.fillText(previewCues[activeIdx - 1].text, cx, yCenter - fsAct * 1.15, maxW);
+        g.fillText(previewCues[activeIdx - 1].text, cx, yCenter - fsAct * 1.12, maxW);
       }
 
       // Active line with simulated karaoke sweep fill
@@ -779,9 +779,9 @@
 
       if (showPrevNext && activeIdx + 1 < previewCues.length) {
         let yNext = yCenter + fsAct * 1.12;
-        if (showRomaji && hasTrans) yNext = yTr + fsTrans * 1.48;
+        if (showRomaji && hasTrans) yNext = yTr + fsTrans * 1.40;
         else if (showRomaji) yNext = yRom + fsRom * 1.38;
-        else if (hasTrans) yNext = yTr + fsTrans * 1.42;
+        else if (hasTrans) yNext = yTr + fsTrans * 1.40;
         g.font = `500 ${fsDim}px ${font}`;
         g.fillStyle = theme.text_dim + "cc";
         g.fillText(previewCues[activeIdx + 1].text, cx, yNext, maxW);
@@ -793,10 +793,10 @@
         const dots = rem >= 3 ? "●   ●   ●" : rem === 2 ? "●   ●" : "●";
         g.font = `700 ${Math.round(fsDim * 1.15)}px ${font}`;
         g.fillStyle = theme.accent;
-        g.fillText(dots, cx, yCenter - fsAct * 0.98);
+        g.fillText(dots, cx, yCenter - fsAct * 0.92);
       }
     } else if (!previewCues.length && !showIntroNow) {
-      g.font = `500 ${Math.round(32 * scale)}px ${font}`;
+      g.font = `500 ${Math.round(36 * scale)}px ${font}`;
       g.fillStyle = "rgba(148,163,184,0.65)";
       g.fillText("Paste or import timed .LRC lyrics to preview", cx, yCenter);
     }
@@ -804,10 +804,10 @@
     // 5. Visualizer strip below bigger lyrics (matches exact ffmpeg placement)
     const vis = $("videoVisualizerSelect").value;
     if (vis !== "none") {
-      const vw = w * (isPortrait ? 0.84 : 0.76);
-      const vh = h * (isPortrait ? 0.08 : 0.10);
+      const vw = w * (isPortrait ? 0.86 : 0.78);
+      const vh = h * (isPortrait ? 0.07 : 0.085);
       const vx = (w - vw) / 2;
-      const vy = h * (isPortrait ? 0.84 : 0.87);
+      const vy = h * (isPortrait ? 0.87 : 0.89);
       if (vis === "bars") {
         const nBars = 42;
         const step = vw / nBars;
@@ -886,7 +886,7 @@
   $("videoTransInput").addEventListener("input", () => parsePreviewCues(false));
   $("videoLyricScale").addEventListener("input", (e) => {
     const v = Number(e.target.value);
-    const lbl = v <= 0.85 ? "Small" : v <= 0.95 ? "Medium" : v <= 1.05 ? "Large" : v <= 1.2 ? "XL" : "TV XL";
+    const lbl = v <= 0.8 ? "Compact" : v <= 0.95 ? "Large" : v <= 1.1 ? "XL" : v <= 1.3 ? "TV XXL" : "MAX";
     $("videoLyricScaleVal").textContent = `${v.toFixed(2)}× (${lbl})`;
     drawPreview();
   });
@@ -1130,32 +1130,28 @@
 
       wrap.innerHTML = renderedVideos
         .map((v) => {
-          const thumbUrl = v.files?.thumbnail ? apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/thumbnail`) : "";
-          const badgeCls = v.status === "completed" ? "pill-ok" : v.status === "failed" ? "pill-warn" : "pill-live";
+          const dotCls = v.status === "completed" ? "ok" : v.status === "failed" ? "warn" : "live";
+          const resLabel = v.width && v.height ? `${v.height}p` : "";
+          const metaParts = [resLabel, `${v.fps}fps`, fmtBytes(v.file_size_bytes)].filter(Boolean).join(" · ");
           return `
-            <div class="rendered-video-item">
-              ${thumbUrl ? `<img class="video-thumb" src="${esc(thumbUrl)}" alt="" loading="lazy" />` : `<div class="video-thumb placeholder">🎬</div>`}
-              <div class="job-info" style="min-width:0;flex:1">
-                <div class="job-title">${esc(v.title)}${v.artist ? ` <span class="muted">— ${esc(v.artist)}</span>` : ""}</div>
-                <div class="job-meta">
-                  <span class="pill ${badgeCls}" style="padding:2px 7px;margin-right:6px">${esc(v.status)}</span>
-                  ${v.width}×${v.height} · ${v.fps}fps · ${esc(v.encoder || "")} · ${fmtBytes(v.file_size_bytes)} · ${esc(v.message || "")}
-                </div>
-              </div>
-              <div class="job-actions" style="flex-wrap:wrap">
+            <div class="video-list-row" title="${esc(v.message || "")}">
+              <span class="row-dot ${dotCls}"></span>
+              <span class="video-list-title">${esc(v.title)}${v.artist ? ` <span class="muted">— ${esc(v.artist)}</span>` : ""}</span>
+              <span class="video-list-meta mono">${esc(v.status === "completed" ? metaParts : (v.message || v.status))}</span>
+              <div class="video-list-actions">
                 ${
                   v.status === "completed"
                     ? `
-                      <button class="btn btn-primary btn-sm" type="button" data-play-video="${esc(v.id)}">▶ Watch</button>
-                      <a class="btn btn-secondary btn-sm" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/mp4?download=true`))}">↓ MP4</a>
-                      <a class="btn btn-ghost btn-sm" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/srt?download=true`))}">↓ SRT</a>
-                      <a class="btn btn-ghost btn-sm" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/ass?download=true`))}">↓ ASS</a>
-                      ${v.files?.thumbnail ? `<a class="btn btn-ghost btn-sm" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/thumbnail?download=true`))}">↓ Thumb</a>` : ""}
-                      ${v.youtube_meta ? `<button class="btn btn-ghost btn-sm" type="button" data-meta-video="${esc(v.id)}">📋 YouTube Info</button>` : ""}
+                      <button class="btn btn-primary btn-xs" type="button" data-play-video="${esc(v.id)}" title="Watch video">▶</button>
+                      <a class="btn btn-secondary btn-xs" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/mp4?download=true`))}" title="Download MP4">MP4</a>
+                      <a class="btn btn-ghost btn-xs" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/srt?download=true`))}" title="Download SRT captions">SRT</a>
+                      <a class="btn btn-ghost btn-xs" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/ass?download=true`))}" title="Download ASS subtitles">ASS</a>
+                      ${v.files?.thumbnail ? `<a class="btn btn-ghost btn-xs" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/thumbnail?download=true`))}" title="Download Thumbnail">JPG</a>` : ""}
+                      ${v.youtube_meta ? `<button class="btn btn-ghost btn-xs" type="button" data-meta-video="${esc(v.id)}" title="Copy YouTube Title/Description/Tags">Info</button>` : ""}
                     `
                     : ""
                 }
-                <button class="btn btn-ghost btn-sm" type="button" data-del-video="${esc(v.id)}">Delete</button>
+                <button class="btn btn-ghost btn-xs" type="button" data-del-video="${esc(v.id)}" title="Delete">✕</button>
               </div>
             </div>
           `;

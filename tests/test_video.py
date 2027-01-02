@@ -72,7 +72,7 @@ def test_build_ass_includes_pitch_guide_channel_and_translation():
     assert "\\clip(" in ass and "\\move(" in ass
     assert "\\kf" in ass
     # Bigger default lyrics at 1080p
-    assert "Style: LyricActive,Meiryo,92," in ass
+    assert "Style: LyricActive,Meiryo,124," in ass
     # Intro card shown cleanly because first lyric starts at 4.0s (>= 3.2s)
     assert "TitleMain,," in ass
 
