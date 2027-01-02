@@ -1,7 +1,7 @@
 [Setup]
 AppId=ProjectRuka.Windows
 AppName=Project Ruka
-AppVersion=0.3.0
+AppVersion=0.3.1
 SetupIconFile=Ruka.ico
 UninstallDisplayIcon={app}\Ruka.ico
 DefaultDirName={localappdata}\Programs\Project Ruka

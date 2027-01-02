@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import json
 import threading
+import shutil
 import traceback
 
 from tools import friends
@@ -41,7 +42,7 @@ def show_library(parent):
     dialog.MaximizeBox = dialog.MinimizeBox = False
     dialog.ShowInTaskbar = False
     dialog.Font = Font("Segoe UI", 10.0)
-    dialog.ClientSize = Size(710, 555)
+    dialog.ClientSize = Size(710, 595)
 
     def add(control, x, y, width, height, text=""):
         control.SetBounds(x, y, width, height)
@@ -51,32 +52,46 @@ def show_library(parent):
         return control
 
     add(ui.Label(), 18, 14, 676, 46,
-        "Select instrumental tracks and edit the titles friends will see. Only these titles and MP3s are shared. Anyone with the code can save or forward them.")
+        "Select tracks and edit shared titles. Anyone with the code can save the instrumental and included extras. Original audio and vocal recordings stay local.")
     grid = add(ui.DataGridView(), 18, 65, 672, 190)
     grid.AllowUserToAddRows = grid.AllowUserToDeleteRows = False
     grid.RowHeadersVisible = False
     grid.EditMode = ui.DataGridViewEditMode.EditOnEnter
     grid.MultiSelect = False
     for col, name, width in [(ui.DataGridViewCheckBoxColumn(), "Share", 80),
-                             (ui.DataGridViewTextBoxColumn(), "Shared title", 545)]:
+                             (ui.DataGridViewTextBoxColumn(), "Shared title", 355),
+                             (ui.DataGridViewTextBoxColumn(), "Available extras", 190)]:
         col.HeaderText = name
         col.Width = width
         col.SortMode = ui.DataGridViewColumnSortMode.NotSortable
         grid.Columns.Add(col)
+    grid.Columns[2].ReadOnly = True
     tracks = list(friends.completed_tracks())
     for title, path in tracks:
         row = grid.Rows[grid.Rows.Add()]
         row.Cells[0].Value = False
         row.Cells[1].Value = title
-    publish = add(ui.Button(), 18, 265, 275, 38, "Create and copy 7-day code")
+        available = []
+        if (path.parent / "lyrics.lrc").is_file():
+            available.append("LRC")
+        if (path.parent / "vocals.wav").is_file():
+            available.append("Pitch source")
+        row.Cells[2].Value = " + ".join(available) or "Instrumental only"
+    lyrics = add(ui.CheckBox(), 18, 255, 225, 32, "Include saved timed lyrics")
+    guide = add(ui.CheckBox(), 250, 255, 420, 32, "Include pitch guide from vocals")
+    lyrics.Checked = True
+    guide.Enabled = guide.Checked = bool(shutil.which("node"))
+    if not guide.Enabled:
+        guide.Text = "Guide unavailable (owner needs Node.js)"
+    publish = add(ui.Button(), 18, 295, 275, 38, "Create and copy 7-day code")
     publish.Enabled = bool(tracks)
-    status = add(ui.Label(), 308, 270, 380, 42, "" if tracks else "Process a local track first.")
-    add(ui.Label(), 18, 315, 670, 26, "Existing invites and stored copies")
-    invites = add(ui.ListBox(), 18, 345, 672, 90)
+    status = add(ui.Label(), 308, 300, 380, 42, "" if tracks else "Process a local track first.")
+    add(ui.Label(), 18, 345, 670, 26, "Existing invites and stored copies")
+    invites = add(ui.ListBox(), 18, 375, 672, 90)
     groups = []
-    copy_code = add(ui.Button(), 18, 442, 175, 35, "Copy code")
-    revoke = add(ui.Button(), 205, 442, 268, 35, "Revoke and delete shared copies")
-    add(ui.Label(), 18, 488, 665, 56,
+    copy_code = add(ui.Button(), 18, 472, 175, 35, "Copy code")
+    revoke = add(ui.Button(), 205, 472, 268, 35, "Revoke and delete shared copies")
+    add(ui.Label(), 18, 518, 665, 56,
         "Expiry stops new access but leaves stored copies until you revoke. Cached and saved copies may remain. Send codes privately and clear your clipboard after sharing.")
 
     def refresh():
@@ -95,6 +110,7 @@ def show_library(parent):
 
     def run(task):
         dialog.ControlBox = False
+        lyrics.Enabled = guide.Enabled = False
         grid.Enabled = invites.Enabled = publish.Enabled = copy_code.Enabled = revoke.Enabled = False
         status.Text = "Updating private storage..."
 
@@ -107,11 +123,12 @@ def show_library(parent):
 
             def finish():
                 dialog.ControlBox = True
-                grid.Enabled = invites.Enabled = True
+                grid.Enabled = invites.Enabled = lyrics.Enabled = True
+                guide.Enabled = bool(shutil.which("node"))
                 publish.Enabled = bool(tracks)
                 refresh()
                 if result is None:
-                    status.Text = "Storage action failed. Check your connection and account."
+                    status.Text = "Check your files, connection and owner setup."
                 elif result is True:
                     status.Text = "Shared copies removed."
                 else:
@@ -135,8 +152,15 @@ def show_library(parent):
         if not selected or any(not title for title, _ in selected):
             status.Text = "Check Share and enter a title for each track."
             return
-        if confirm(f"Upload {len(selected)} authorized instrumental tracks and their titles for seven days?"):
-            run(lambda: friends.Library().create(selected))
+        with_lyrics, with_guide = lyrics.Checked, guide.Checked
+        extras = []
+        if with_lyrics:
+            extras.append("timed lyrics")
+        if with_guide:
+            extras.append("pitch notes")
+        details = " Include available " + " and ".join(extras) + "." if extras else ""
+        if confirm(f"Share {len(selected)} authorized instrumentals and titles for seven days?{details}"):
+            run(lambda: friends.Library().create(selected, include_lyrics=with_lyrics, include_guide=with_guide))
 
     def remove(sender, event):
         if invites.SelectedIndex < 0:

@@ -100,7 +100,7 @@ def generate_whisper_lrc(
     """Transcribe an audio stem (ideally vocals.wav) into a synced .lrc string using faster-whisper."""
     if not detect_whisper_available():
         raise RuntimeError(
-            "faster-whisper belum terpasang di .venv. Jalankan: .venv\\Scripts\\python.exe -m pip install faster-whisper"
+            "Whisper is unavailable. Open Project Ruka AI Setup from Windows Start, then restart Ruka. You can also load a timed .LRC file."
         )
 
     settings = profile()

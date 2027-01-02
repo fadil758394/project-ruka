@@ -97,6 +97,7 @@ class WhisperLyricsBody(BaseModel):
 
 class SaveLyricsBody(BaseModel):
     lrc: str = ""
+    offset: float | None = None
 
 
 class RomanizeLyricsBody(BaseModel):
@@ -625,11 +626,18 @@ def api_save_job_lyrics(job_id: str, body: SaveLyricsBody) -> dict[str, Any]:
     if not job_dir.is_relative_to(jobs_root) or not job_dir.exists():
         raise HTTPException(status_code=404, detail="Job directory missing on disk.")
     lrc_path = job_dir / "lyrics.lrc"
+    offset_path = job_dir / "lyrics.offset"
+    if body.offset is not None and not -3600 <= body.offset <= 3600:
+        raise HTTPException(status_code=400, detail="Invalid lyrics offset")
     clean = (body.lrc or "").strip()
     if clean:
         lrc_path.write_text(clean, encoding="utf-8")
     elif lrc_path.exists():
         lrc_path.unlink()
+    if clean and body.offset is not None:
+        offset_path.write_text(str(body.offset), encoding="ascii")
+    elif not clean:
+        offset_path.unlink(missing_ok=True)
     return {"saved": True, "has_lrc": bool(clean)}
 
 
