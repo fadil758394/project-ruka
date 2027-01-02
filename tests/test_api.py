@@ -255,3 +255,19 @@ def test_pwa_service_worker_and_manifest():
     man_res = client.get("/static/manifest.json")
     assert man_res.status_code == 200
     assert man_res.json()["short_name"] == "PROJECT RUKA"
+
+
+def test_lyrics_timing_survives_publish_and_clear(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_mod, "IS_VERCEL", False)
+    monkeypatch.setattr(main_mod, "JOBS_DIR", tmp_path)
+    monkeypatch.setattr(main_mod, "get_job", lambda uid: {"id": uid})
+    folder = tmp_path / "test"
+    folder.mkdir()
+    route = "/api/jobs/test/lyrics"
+    assert client.put(route, json={"lrc": "[00:00.50]Caption", "offset": -0.5}).is_success
+    assert (folder / "lyrics.offset").read_text() == "-0.5"
+    assert client.put(route, json={"lrc": "", "offset": 9999}).status_code == 400
+    assert (folder / "lyrics.lrc").exists()
+    assert client.put(route, json={"lrc": ""}).is_success
+    assert not (folder / "lyrics.offset").exists()
+    assert not (folder / "lyrics.lrc").exists()

@@ -455,6 +455,22 @@
       }
     }
 
+    loadSharedGuide(bars = []) {
+      this.clear();
+      this.updateScoreUI();
+      if (!bars.length) {
+        if (this.statusEl) this.statusEl.textContent = "No vocal guide in this invite. Ask for a new code with pitch data.";
+        return;
+      }
+      let minMidi = 84, maxMidi = 48;
+      for (const bar of bars) {
+        minMidi = Math.min(minMidi, bar.midi);
+        maxMidi = Math.max(maxMidi, bar.midi);
+      }
+      const padding = Math.max(3, Math.ceil((16 - maxMidi + minMidi) / 2));
+      this._applyContour({bars, minMidi: minMidi - padding, maxMidi: maxMidi + padding});
+    }
+
     loadFromBuffer(audioBuffer) {
       this._terminateWorker();
       const token = ++this._loadToken;

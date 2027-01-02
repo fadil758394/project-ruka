@@ -171,6 +171,7 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         healthState = data;
+        updateLyricsTools();
 
         if (data.ai && data.ai.demucs_available) {
           aiPill.textContent = (data.ai.device === "cuda" || (!data.ai.device && data.ai.cuda_available))
@@ -1108,9 +1109,6 @@
   function getSavedLrcOffset(jobId) {
     if (!jobId) return 0.0;
     const cleanId = String(jobId).replace(/^cloud_/, "");
-    if (currentJob && (currentJob.id === jobId || currentJob.id === `cloud_${cleanId}`)) {
-      return Number(lyricsOffsetSec || 0);
-    }
     try {
       const val = parseFloat(localStorage.getItem(`ruka_lrc_offset_${cleanId}`) || "0");
       return Number.isFinite(val) ? val : 0.0;
@@ -1129,13 +1127,14 @@
     }
   }
 
-  function setLyricsOffset(sec) {
+  function setLyricsOffset(sec, persist = false) {
     lyricsOffsetSec = Math.round(Number(sec || 0) * 10) / 10;
     if ($("lrcOffsetLabel")) {
       const sign = lyricsOffsetSec > 0 ? "+" : "";
       $("lrcOffsetLabel").textContent = `${sign}${lyricsOffsetSec.toFixed(1)}s`;
     }
-    if (currentJob) {
+    if (persist && currentJob) {
+      if (currentRawLrc && !currentJob.isCloud) saveJobLyricsToServer(currentJob.id, currentRawLrc);
       const cleanId = String(currentJob.id).replace(/^cloud_/, "");
       try { localStorage.setItem(`ruka_lrc_offset_${cleanId}`, String(lyricsOffsetSec)); } catch (_) {}
     }
@@ -1247,7 +1246,7 @@
       return;
     }
     try {
-      const r = await fetch(apiUrl("/api/lyrics/romanize"), {
+      const r = await fetch(currentJob?.privateInvite ? "/api/lyrics/romanize" : apiUrl("/api/lyrics/romanize"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lines: currentLyrics.map((l) => l.text) }),
@@ -1261,9 +1260,32 @@
     syncLyricsToVocalGuide();
   }
 
+  function updateLyricsTools() {
+    const cloud = !!currentJob?.isCloud;
+    const ready = !!healthState.ai?.whisper_available;
+    const button = $("btnGenerateWhisperLrc");
+    const help = $("lyricsHelp");
+    button.classList.toggle("hidden", cloud);
+    $("whisperLangSelect").classList.toggle("hidden", cloud || !ready);
+    button.disabled = cloud || !ready || whisperBusy;
+    let message = "";
+    if (cloud && !currentLyrics.length) {
+      message = "No synced lyrics included. Load an .LRC file or ask the owner for a new code with lyrics.";
+    } else if (!cloud && !ready && !currentLyrics.length) {
+      message = "Load an .LRC file, or open Project Ruka AI Setup from Windows Start and restart Ruka to generate lyrics.";
+    }
+    if (!cloud && whisperFailure && currentJob?.id === whisperFailure.jobId) message = whisperFailure.message;
+    help.textContent = message;
+    help.classList.toggle("hidden", !message);
+  }
+
+  let whisperBusy = false;
+  let whisperFailure = null;
   function setLyrics(entries, label = "", rawText = "") {
+    whisperFailure = null;
     currentLyrics = entries || [];
     currentRawLrc = rawText || "";
+    updateLyricsTools();
     currentRomajiLines = [];
     const hasLyrics = currentLyrics.length > 0;
     if ($("lyricsStage")) $("lyricsStage").classList.toggle("hidden", !hasLyrics);
@@ -1289,7 +1311,7 @@
       await fetch(apiUrl(`/api/jobs/${encodeURIComponent(jobId)}/lyrics`), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lrc: rawLrc || "" }),
+        body: JSON.stringify({ lrc: rawLrc || "", offset: lyricsOffsetSec }),
       });
     } catch (_) {}
   }
@@ -1320,7 +1342,7 @@
         }
       }
     } catch (_) {}
-    setLyrics([]);
+    if (currentJob?.id === jobId) setLyrics([]);
   }
 
   if ($("lrcFileInput")) {
@@ -1347,6 +1369,7 @@
   if ($("btnClearLyrics")) {
     $("btnClearLyrics").addEventListener("click", () => {
       if (currentJob) {
+        saveJobLyricsToServer(currentJob.id, "");
         try { localStorage.removeItem(`ruka_lrc_${currentJob.id}`); } catch (_) {}
       }
       setLyrics([]);
@@ -1354,10 +1377,10 @@
   }
 
   if ($("btnLrcOffsetDown")) {
-    $("btnLrcOffsetDown").addEventListener("click", () => setLyricsOffset(lyricsOffsetSec - 0.5));
+    $("btnLrcOffsetDown").addEventListener("click", () => setLyricsOffset(lyricsOffsetSec - 0.5, true));
   }
   if ($("btnLrcOffsetUp")) {
-    $("btnLrcOffsetUp").addEventListener("click", () => setLyricsOffset(lyricsOffsetSec + 0.5));
+    $("btnLrcOffsetUp").addEventListener("click", () => setLyricsOffset(lyricsOffsetSec + 0.5, true));
   }
   if ($("btnRomajiLrc")) {
     $("btnRomajiLrc").addEventListener("click", async () => {
@@ -1441,7 +1464,7 @@
         if (!r.ok) throw new Error(data.detail || "LRCLIB search failed");
 
         if (!data.best || !data.best.syncedLyrics) {
-          toast("Lirik sinkron (.lrc) tidak ditemukan di LRCLIB. Coba klik ✨ AI Whisper!", "error");
+          toast("No synced lyrics found. Load a timed .LRC file or ask the owner for lyrics.", "error");
           return;
         }
         const rawLrc = data.best.syncedLyrics;
@@ -1465,12 +1488,16 @@
 
   if ($("btnGenerateWhisperLrc")) {
     $("btnGenerateWhisperLrc").addEventListener("click", async () => {
-      if (!currentJob) return;
+      if (!currentJob || currentJob.isCloud || !healthState.ai?.whisper_available || whisperBusy) return;
+      const jobId = currentJob.id;
+      whisperBusy = true;
+      whisperFailure = null;
+      updateLyricsTools();
       const btn = $("btnGenerateWhisperLrc");
       const lang = $("whisperLangSelect")?.value || "";
       btn.disabled = true;
       btn.textContent = "Transcribing…";
-      toast("Menjalankan Whisper AI pada vocals.wav… (pertama kali akan download model ~460 MB)");
+      toast("Transcribing in a separate process. First use downloads the model.");
       try {
         const r = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(currentJob.id)}/lyrics/whisper`), {
           method: "POST",
@@ -1480,6 +1507,7 @@
         const data = await r.json();
         if (!r.ok) throw new Error(data.detail || "Whisper transcription failed");
 
+        if (currentJob?.id !== jobId) return;
         const rawLrc = data.lrc || "";
         const parsed = parseLrc(rawLrc);
         if (!parsed.length) {
@@ -1487,12 +1515,18 @@
           return;
         }
         try { localStorage.setItem(`ruka_lrc_${currentJob.id}`, rawLrc); } catch (_) {}
+        if (lyricsOffsetSec) await saveJobLyricsToServer(jobId, rawLrc);
+        if (currentJob?.id !== jobId) return;
         setLyrics(parsed, `Whisper (${data.language || "auto"})`, rawLrc);
         toast(`Generated ${parsed.length} LRC lines via Whisper (${data.device?.toUpperCase() || "AI"})!`, "success");
       } catch (err) {
-        toast(err.message || "Whisper gagal dijalankan", "error");
+        if (currentJob?.id === jobId) {
+          whisperFailure = { jobId, message: err.message || "Whisper failed. Load a timed .LRC file." };
+          toast(whisperFailure.message, "error");
+        }
       } finally {
-        btn.disabled = false;
+        whisperBusy = false;
+        updateLyricsTools();
         btn.textContent = "✨ AI Whisper";
       }
     });
@@ -1602,6 +1636,7 @@
     stopMixer();
     clearMixerGains();
     currentJob = job;
+    setLyrics([]);
     ensureMixerCtx();
     renderJobsList();
 
@@ -2345,6 +2380,8 @@
       isCloud: true,
     };
     currentJob = syntheticJob;
+    vocalGuide?.clear();
+    setLyrics([]);
     ensureMixerCtx();
 
     $("mixerTitle").textContent = `☁ ${syntheticJob.title}`;
@@ -2395,8 +2432,11 @@
 
     if (vocalGuide) {
       vocalGuide.setPlaybackRate(getEffectivePlaybackRate());
-      const guideBuf = mixer.buffers.vocals || mixer.buffers.instrumental;
-      vocalGuide.loadFromBuffer(guideBuf);
+      if (track.privateInvite) {
+        vocalGuide.loadSharedGuide(track.guide);
+      } else {
+        vocalGuide.loadFromBuffer(mixer.buffers.vocals || mixer.buffers.instrumental);
+      }
     }
 
     setLyricsOffset(Number(track.lrc_offset || 0));
@@ -2491,7 +2531,7 @@
               <div class="job-title">☁ ${escapeHtml(t.title || "Untitled")}</div>
               <div class="job-meta">
                 <span class="pill pill-ok" style="padding:2px 7px;margin-right:6px;">Cloud MP3</span>
-                ${t.folder_name ? `📁 ${escapeHtml(t.folder_name)} · ` : ""}${t.duration_sec ? fmtTime(t.duration_sec) : "—"}${t.original_url ? " · 🎵 Orig" : ""}${t.lrc ? " · 📄 LRC" : ""}${t.published_by ? ` · 👤 ${escapeHtml(t.published_by)}` : ""}
+                ${t.folder_name ? `📁 ${escapeHtml(t.folder_name)} · ` : ""}${t.duration_sec ? fmtTime(t.duration_sec) : "—"}${t.original_url ? " · 🎵 Orig" : ""}${t.lrc ? " · 📄 LRC" : ""}${t.guide ? " · Vocal guide" : ""}${t.published_by ? ` · 👤 ${escapeHtml(t.published_by)}` : ""}
               </div>
             </div>
             <div class="job-actions">
@@ -2562,6 +2602,9 @@
       clearMixerGains();
       mixer.buffers = {};
       currentJob = null;
+      vocalGuide?.clear();
+      setLyrics([]);
+      $("lrcEditorTextarea").value = "";
       $("mixerActive").classList.add("hidden");
       $("mixerEmpty").classList.remove("hidden");
       for (const id of ["btnDownloadInstWav", "btnDownloadInstMp3"]) $(id).removeAttribute("href");

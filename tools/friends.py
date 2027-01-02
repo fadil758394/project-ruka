@@ -15,7 +15,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.separator import get_ffmpeg_binary
-from tools import invite_codes
+from tools import invite_codes, shared_guide
 
 KEYS = ROOT / "ruka-cloud-keys"
 BUCKET = "ruka-friends"
@@ -146,7 +146,7 @@ class Library:
             self.request("DELETE", f"/object/{CODES}", json={"prefixes": [filename]})
         record.unlink()
 
-    def create(self, tracks):
+    def create(self, tracks, *, include_lyrics=False, include_guide=False):
         require_owner()
         self.check()
         group = secrets.token_hex(16)
@@ -164,7 +164,8 @@ class Library:
                                    capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
                     path = f"{group}/{i}.mp3"
                     self.upload(path, mp3.read_bytes(), "audio/mpeg")
-                    items.append({"title": title, "instrumental_url": self.sign(path)})
+                    extras = shared_guide.prepare(source.parent, include_lyrics, include_guide)
+                    items.append({"title": title, "instrumental_url": self.sign(path), **extras})
             catalog = f"{group}/library.json"
             self.upload(catalog, json.dumps({"tracks": items, "expires": int(expiry.timestamp())}).encode(), "application/json")
             return self.copy_code(group)

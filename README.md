@@ -94,7 +94,36 @@ See [Windows build instructions](packaging/windows/README.md) for maintainers.
 `RUKA-XXXX-XXXX-XXXX-XXXX` code and choose **Join library**. Use
 **Play** or **+ Queue**. **Leave** clears the invite from the studio session.
 No Firebase or Supabase credentials are required. Legacy signed links still work until expiry. Treat the code as a password.
-Anyone who gets it can listen, download and forward the shared instrumentals.
+Anyone who gets it can save or forward the instrumental and included extras.
+
+### Local Whisper in v0.3.1
+
+Whisper runs in a separate process. CPU systems with up to four logical
+processors use the tiny model in Auto mode. If a larger model or GPU worker
+exits unexpectedly, Ruka tries a fresh lightweight CPU worker once. If that
+fails, the studio displays an error and keeps the previous lyrics. Note the
+exit code when reporting a crash. You can load a timed LRC file instead.
+
+### Shared lyrics and vocal guides in v0.3.1
+
+Listeners can skip **Download AI engines**. Select **Play** to load the timed
+lyrics and pitch bars automatically. The microphone is optional for scoring.
+If an old invite has no lyrics or guide, request a new code. **Copy code**
+returns the existing snapshot and does not add new data.
+
+On the owner PC, open each local track and load, edit or generate a timed
+.LRC file before sharing. Review the lyrics and adjust timing. Keep the
+separated vocals.wav in the job folder. Node.js on the owner PATH runs
+the studio pitch detector locally. In **Owner → Private library**, check
+the available extras. **Include saved timed lyrics** and **Include pitch
+guide from vocals** default to on when supported. Clear either checkbox
+to omit that feature. Only share material you have permission to distribute.
+
+Create a new code to include the current extras. Untimed metadata is omitted.
+The guide consists of note start and end times and pitches. Original audio,
+isolated vocal recordings and microphone data are excluded. Missing or
+unvoiced stems cannot provide a pitch guide. If the owner has no Whisper
+installation, a manually loaded timed LRC works too.
 
 **Owner** — Use the source checkout on a trusted Windows PC with the local
 studio dependencies installed. Use a private Supabase bucket named

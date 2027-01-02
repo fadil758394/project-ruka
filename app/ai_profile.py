@@ -25,13 +25,14 @@ def ram_gb():
 def defaults(ram, vram, cores):
     gpu = vram >= 3
     low = ram < 8
+    light_whisper = low or (not gpu and cores <= 4)
     large = vram >= 8 and ram >= 12
     return {
         "device": "cuda" if gpu else "cpu",
         "ram_gb": ram, "vram_gb": vram,
         "default_model": "htdemucs_ft" if large else "htdemucs",
         "segment": 3 if low else (7 if vram >= 6 else 5),
-        "whisper_model": "tiny" if low else ("small" if gpu or ram >= 16 else "base"),
+        "whisper_model": "tiny" if light_whisper else ("small" if gpu or ram >= 16 else "base"),
         "threads": max(1, min(4 if low else 8, cores - 1)),
     }
 

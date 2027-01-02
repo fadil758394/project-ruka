@@ -35,6 +35,29 @@
     return new TextDecoder().decode(plain);
   }
 
+  function extras(track) {
+    const out = {};
+    if (typeof track.lrc === "string" && track.lrc.trim() && track.lrc.length <= 150000) {
+      out.lrc = track.lrc;
+      out.lrc_offset = Number.isFinite(track.lrc_offset) && Math.abs(track.lrc_offset) <= 3600
+        ? track.lrc_offset : 0;
+    }
+    const notes = track.guide_v1;
+    if (Array.isArray(notes) && notes.length && notes.length <= 40000) {
+      const bars = [];
+      let last = 0;
+      for (const row of notes) {
+        if (!Array.isArray(row) || row.length !== 3 || !row.every(Number.isSafeInteger)) return out;
+        const [start, end, midi] = row;
+        if (start < last || end <= start || end > 86400000 || midi < 36 || midi > 88) return out;
+        bars.push({start: start / 1000, end: end / 1000, midi});
+        last = end;
+      }
+      out.guide = bars;
+    }
+    return out;
+  }
+
   async function read(link, request) {
     const url = parse(await resolve(link, request));
     const group = url.pathname.split("/").at(-2);
@@ -52,7 +75,7 @@
         throw new Error("Unexpected audio location");
       }
       return { id: "invite_" + group + "_" + index, title: String(track.title).slice(0, 120),
-               instrumental_url: audio.href, privateInvite: true };
+               instrumental_url: audio.href, privateInvite: true, ...extras(track) };
     });
   }
   root.RukaInvite = { read, options };

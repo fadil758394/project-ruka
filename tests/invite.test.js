@@ -56,3 +56,20 @@ test("codes use an encrypted lookup and accept spaces, lowercase and optional pr
   await assert.rejects(RukaInvite.read(raw, request));
   await assert.rejects(RukaInvite.read("RUKA-NOPE", request), /Invalid/);
 });
+
+test("shared captions, timing and pitch bars survive the private catalog", async () => {
+  const read = data => RukaInvite.read(link, async () => ({
+    ok:true, json:() => ({expires:Math.ceil(Date.now()/1000)+60,
+      tracks:[{title:"Test",instrumental_url:audio,...data}]})
+  }));
+  const [track] = await read({lrc:"[00:00.20]Test",lrc_offset:-0.5,guide_v1:[[120,720,69]]});
+  assert.equal(track.lrc,"[00:00.20]Test");
+  assert.equal(track.lrc_offset,-0.5);
+  assert.deepEqual(track.guide,[{start:0.12,end:0.72,midi:69}]);
+  for (const bad of [[[100,0,68]], [[0,100,120]], [[0,200,65],[10,20,67]], "bad"]) {
+    const [legacy] = await read({lrc:[], guide_v1:bad});
+    assert.equal(legacy.guide, undefined);
+    assert.equal(legacy.lrc, undefined);
+    assert.equal(legacy.instrumental_url, audio);
+  }
+});
