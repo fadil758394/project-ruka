@@ -269,6 +269,7 @@ def detect_video_capabilities(force_refresh: bool = False) -> dict[str, Any]:
 def _public_video_record(rec: dict[str, Any]) -> dict[str, Any]:
     out = dict(rec)
     out.pop("lrc_text", None)
+    out.pop("romaji_text", None)
     out.pop("translation_text", None)
     out.pop("bg_custom", None)
     return out
@@ -333,6 +334,12 @@ def hex_to_ass(hex_color: str, alpha: int = 0) -> str:
     return f"&H{a:02X}{b:02X}{g:02X}{r:02X}"
 
 
+def hex_to_ass_bgr(hex_color: str) -> str:
+    """Convert #RRGGBB to ASS inline color override &HBBGGRR& (no alpha)."""
+    r, g, b = _hex_to_rgb(hex_color)
+    return f"&H{b:02X}{g:02X}{r:02X}&"
+
+
 def _escape_ass_text(text: str) -> str:
     return (
         (text or "")
@@ -393,6 +400,7 @@ def parse_lrc(
     offset_sec: float = 0.0,
     duration_sec: float | None = None,
     include_romaji: bool = False,
+    romaji_text: str = "",
     translation_text: str = "",
 ) -> list[dict[str, Any]]:
     """Parse timed LRC text into sorted [{start, end, text, romaji, translation}] cues."""
@@ -427,6 +435,7 @@ def parse_lrc(
 
     entries.sort(key=lambda pair: pair[0])
     total_offset = float(offset_sec) + header_offset
+    rom_timed, rom_plain = _parse_translation_lines(romaji_text)
     trans_timed, trans_plain = _parse_translation_lines(translation_text)
 
     # Drop empty lines after using them as explicit end markers for the previous cue
@@ -451,11 +460,19 @@ def parse_lrc(
         if end <= start + 0.15:
             end = start + 0.6
 
+        # Romaji: prefer explicit user override (timed or line-by-line), else auto-romanize Japanese
         romaji = ""
-        if include_romaji and has_japanese(text):
-            romaji = romanize_japanese_line(text)
-            if romaji.strip().lower() == text.strip().lower():
-                romaji = ""
+        if include_romaji:
+            if rom_timed:
+                best_r = min(rom_timed, key=lambda pair: abs(pair[0] - raw_t))
+                if abs(best_r[0] - raw_t) <= 1.2:
+                    romaji = best_r[1]
+            elif rom_plain and cue_idx < len(rom_plain):
+                romaji = rom_plain[cue_idx]
+            if not romaji and has_japanese(text):
+                romaji = romanize_japanese_line(text)
+                if romaji.strip().lower() == text.strip().lower():
+                    romaji = ""
 
         translation = ""
         if trans_timed:
@@ -763,79 +780,198 @@ def _natural_sweep_duration(text: str, cue_dur: float) -> float:
     return max(0.6, min(cue_dur, est))
 
 
+_NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+_SMALL_KANA = set("ぁぃぅぇぉゃゅょっゎァィゥェォャュョッヮー")
+_SYMBOL_ONLY_RE = re.compile(r"^[\s♪♫♩♬🎵🎶〜～・….\-—_]+$")
+
+
+def _midi_to_note_name(midi: int) -> str:
+    note = _NOTE_NAMES[midi % 12]
+    octave = (midi // 12) - 1
+    return f"{note}{octave}"
+
+
+def _split_lyric_tokens(text: str) -> list[str]:
+    """Match Local AI Studio's JOYSOUND syllable/word splitter."""
+    clean = (text or "").strip()
+    if not clean or _SYMBOL_ONLY_RE.match(clean):
+        return []
+    if not has_japanese(clean):
+        return [tok for tok in clean.split() if tok]
+    chars = [ch for ch in clean if not ch.isspace()]
+    tokens: list[str] = []
+    for ch in chars:
+        if ch in _SMALL_KANA and tokens:
+            tokens[-1] += ch
+        else:
+            tokens.append(ch)
+    return tokens
+
+
+def _build_pitch_bar_labels(bars: list[list[float]], cues: list[dict[str, Any]]) -> dict[int, str]:
+    """Map each LRC line's syllables/words onto the melody bars in its time window."""
+    labels: dict[int, str] = {}
+    if not bars or not cues:
+        return labels
+    for cue in cues:
+        tokens = _split_lyric_tokens(cue.get("text", ""))
+        if not tokens:
+            continue
+        line_start = float(cue["start"])
+        line_end = float(cue["end"])
+        matched = [
+            idx
+            for idx, b in enumerate(bars)
+            if len(b) >= 3 and (line_start - 0.15) <= 0.5 * (float(b[0]) + float(b[1])) / 1000.0 < (line_end - 0.05)
+        ]
+        if not matched:
+            continue
+        n_bars = len(matched)
+        n_tok = len(tokens)
+        if n_tok <= n_bars:
+            for t_i, tok in enumerate(tokens):
+                slot = min(n_bars - 1, (t_i * n_bars) // n_tok)
+                b_idx = matched[slot]
+                labels[b_idx] = (labels[b_idx] + tok) if b_idx in labels else tok
+        else:
+            joiner = "" if has_japanese(cue.get("text", "")) else " "
+            for s_i, b_idx in enumerate(matched):
+                t_start = (s_i * n_tok) // n_bars
+                t_end = ((s_i + 1) * n_tok) // n_bars
+                if t_end > t_start:
+                    labels[b_idx] = joiner.join(tokens[t_start:t_end])
+    return labels
+
+
+def _fit_font_size(text: str, base_fs: int, max_width_px: int, min_scale: float = 0.58) -> int:
+    """Estimate line width and shrink only extra-long lines so they stay crisp on one line."""
+    clean = (text or "").strip()
+    if not clean:
+        return base_fs
+    est_units = 0.0
+    for ch in clean:
+        est_units += 1.04 if ord(ch) > 0x2E80 else 0.56
+    est_px = est_units * base_fs
+    if est_px <= max_width_px:
+        return base_fs
+    ratio = max(min_scale, max_width_px / max(1.0, est_px))
+    return max(20, int(round(base_fs * ratio)))
+
+
 def _append_pitch_guide_events(
     events: list[str],
     pitch_bars: list[list[float]],
+    cues: list[dict[str, Any]],
     duration_sec: float,
     width: int,
     height: int,
     is_portrait: bool,
     key_shift: int,
+    font_name: str,
+    theme: dict[str, Any],
 ) -> None:
-    """Render a DAM/JOYSOUND-style scrolling vocal pitch guide inside libass."""
+    """Render Local AI Studio's JOYSOUND-style pitch guide with note labels & syllables."""
     if not pitch_bars:
         return
 
-    # Box geometry
-    margin_x = int(width * (0.06 if not is_portrait else 0.05))
-    box_w = width - margin_x * 2
-    box_h = int(height * (0.19 if not is_portrait else 0.13))
+    margin_x = int(width * (0.045 if not is_portrait else 0.04))
+    axis_w = int(width * (0.036 if not is_portrait else 0.055))
     box_x = margin_x
-    box_y = int(height * (0.12 if not is_portrait else 0.11))
+    track_x = box_x + axis_w
+    box_w = width - margin_x * 2
+    track_w = box_w - axis_w
+    box_h = int(height * (0.235 if not is_portrait else 0.155))
+    box_y = int(height * (0.088 if not is_portrait else 0.095))
     box_x2 = box_x + box_w
     box_y2 = box_y + box_h
-    pad_y = int(box_h * 0.14)
-    inner_h = max(24, box_h - pad_y * 2)
+    pad_top = int(box_h * 0.11)
+    pad_bot = int(box_h * 0.19)  # Extra room under lowest bar for syllable label
+    inner_h = max(32, box_h - pad_top - pad_bot)
 
-    # Determine song's natural pitch range (padded nicely so bars stay centered)
     midis = [float(b[2]) + key_shift for b in pitch_bars if len(b) >= 3]
     if not midis:
         return
-    p_low = float(np.percentile(midis, 4))
-    p_high = float(np.percentile(midis, 96))
-    if p_high - p_low < 10.0:
+    p_low = math.floor(float(np.percentile(midis, 4))) - 1.5
+    p_high = math.ceil(float(np.percentile(midis, 96))) + 1.5
+    if p_high - p_low < 12.0:
         center = 0.5 * (p_low + p_high)
         p_low, p_high = center - 6.0, center + 6.0
-    else:
-        p_low -= 1.5
-        p_high += 1.5
 
-    window_sec = 5.5 if not is_portrait else 4.2
-    px_per_sec = box_w / window_sec
-    playhead_frac = 0.24
-    playhead_x = int(box_x + box_w * playhead_frac)
+    def midi_to_y(m_val: float) -> int:
+        norm = max(0.0, min(1.0, (m_val - p_low) / max(1e-6, p_high - p_low)))
+        return int(round(box_y + pad_top + (1.0 - norm) * inner_h))
+
+    window_sec = 5.6 if not is_portrait else 4.2
+    px_per_sec = track_w / window_sec
+    playhead_frac = 0.22
+    playhead_x = int(track_x + track_w * playhead_frac)
     lead_sec = window_sec * (1.0 - playhead_frac)
     trail_sec = window_sec * playhead_frac
 
     end_t = _fmt_ass_time(duration_sec)
-    clip = f"\\clip({box_x},{box_y},{box_x2},{box_y2})"
+    clip = f"\\clip({track_x},{box_y},{box_x2},{box_y2})"
 
     # Backdrop panel
     events.append(
         f"Dialogue: 0,0:00:00.00,{end_t},Shape,,0,0,0,,"
-        f"{{\\an7\\pos({box_x},{box_y})\\c&H140E09&\\alpha&H6E&\\p1}}m 0 0 l {box_w} 0 {box_w} {box_h} 0 {box_h}{{\\p0}}"
+        f"{{\\an7\\pos({box_x},{box_y})\\c&H180D09&\\alpha&H48&\\p1}}m 0 0 l {box_w} 0 {box_w} {box_h} 0 {box_h}{{\\p0}}"
     )
-    # Top & bottom subtle border lines
+    # Top & bottom accent borders
+    accent_bgr = hex_to_ass_bgr(theme["accent"])
     events.append(
         f"Dialogue: 0,0:00:00.00,{end_t},Shape,,0,0,0,,"
-        f"{{\\an7\\pos({box_x},{box_y})\\c&HFFFFFF&\\alpha&HD4&\\p1}}m 0 0 l {box_w} 0 {box_w} 2 0 2{{\\p0}}"
+        f"{{\\an7\\pos({box_x},{box_y})\\c{accent_bgr}\\1a&H88&\\p1}}m 0 0 l {box_w} 0 {box_w} 2 0 2{{\\p0}}"
     )
     events.append(
         f"Dialogue: 0,0:00:00.00,{end_t},Shape,,0,0,0,,"
-        f"{{\\an7\\pos({box_x},{box_y2 - 2})\\c&HFFFFFF&\\alpha&HD4&\\p1}}m 0 0 l {box_w} 0 {box_w} 2 0 2{{\\p0}}"
+        f"{{\\an7\\pos({box_x},{box_y2 - 2})\\c{accent_bgr}\\1a&H88&\\p1}}m 0 0 l {box_w} 0 {box_w} 2 0 2{{\\p0}}"
     )
-    # Subtle lane lines
-    for i in range(1, 5):
-        ly = box_y + int(box_h * (i / 5.0))
+
+    # Musical note grid lines (emphasize C and F notes) + left note axis labels
+    note_fs = max(14, int(round(box_h * 0.088)))
+    for m in range(int(math.ceil(p_low)), int(math.floor(p_high)) + 1):
+        is_c = (m % 12) == 0
+        is_f = (m % 12) == 5
+        if not is_c and not is_f and (m % 3 != 0):
+            continue
+        ly = midi_to_y(float(m))
+        line_tag = f"\\c{accent_bgr}\\1a&HBE&" if is_c else "\\c&HFFFFFF&\\1a&HE4&"
+        line_h = 2 if is_c else 1
         events.append(
             f"Dialogue: 0,0:00:00.00,{end_t},Shape,,0,0,0,,"
-            f"{{\\an7\\pos({box_x},{ly})\\c&HFFFFFF&\\alpha&HE4&\\p1}}m 0 0 l {box_w} 0 {box_w} 1 0 1{{\\p0}}"
+            f"{{\\an7\\pos({track_x},{ly}){line_tag}\\p1}}m 0 0 l {track_w} 0 {track_w} {line_h} 0 {line_h}{{\\p0}}"
+        )
+        if is_c or is_f:
+            lbl_tag = f"\\c{accent_bgr}\\1a&H19&" if is_c else "\\c&HE1D5CB&\\1a&H6E&"
+            events.append(
+                f"Dialogue: 1,0:00:00.00,{end_t},PitchLabel,,0,0,0,,"
+                f"{{\\an6\\pos({track_x - 10},{ly})\\fs{note_fs}{lbl_tag}}}{_midi_to_note_name(m)}"
+            )
+
+    # Vertical phrase-start dashed-style subtle markers synced to LRC timestamps
+    for cue in cues:
+        ct = float(cue["start"])
+        if ct <= 0.05 or ct >= duration_sec:
+            continue
+        vs = max(0.0, ct - lead_sec)
+        ve = min(duration_sec, ct + trail_sec)
+        if ve <= vs + 0.05:
+            continue
+        mx1 = int(round(playhead_x + (ct - vs) * px_per_sec))
+        mx2 = int(round(playhead_x + (ct - ve) * px_per_sec))
+        events.append(
+            f"Dialogue: 1,{_fmt_ass_time(vs)},{_fmt_ass_time(ve)},Shape,,0,0,0,,"
+            f"{{\\an7{clip}\\move({mx1},{box_y},{mx2},{box_y})\\c&HFFFFFF&\\alpha&HD4&\\p1}}m 0 0 l 2 0 2 {box_h} 0 {box_h}{{\\p0}}"
         )
 
-    bar_h = max(8, int(round(box_h * 0.085)))
-    # Cap ultra-dense note arrays safely for very long tracks
+    bar_h = max(10, int(round(box_h * 0.078)))
+    syllable_fs = max(16, int(round(box_h * 0.11)))
     usable_bars = pitch_bars[:6000]
-    for b in usable_bars:
+    bar_labels = _build_pitch_bar_labels(usable_bars, cues)
+    bar_dim_bgr = hex_to_ass_bgr(theme["pitch_bar"])
+    active_bgr = hex_to_ass_bgr(theme["pitch_active"])
+
+    for b_idx, b in enumerate(usable_bars):
         if len(b) < 3:
             continue
         start_s = float(b[0]) / 1000.0
@@ -843,37 +979,75 @@ def _append_pitch_guide_events(
         if end_s <= start_s or start_s >= duration_sec:
             continue
         midi = max(p_low, min(p_high, float(b[2]) + key_shift))
-        norm = (midi - p_low) / max(1e-6, p_high - p_low)
-        y_px = int(box_y + pad_y + (1.0 - norm) * (inner_h - bar_h))
-        bar_w = max(8, int(round((end_s - start_s) * px_per_sec)))
+        y_center = midi_to_y(midi)
+        y_top = y_center - bar_h // 2
+        bar_w = max(10, int(round((end_s - start_s) * px_per_sec)))
 
         vis_start = max(0.0, start_s - lead_sec)
         vis_end = min(duration_sec, end_s + trail_sec)
         if vis_end <= vis_start + 0.02:
             continue
 
-        x_start = int(round(playhead_x + (start_s - vis_start) * px_per_sec))
-        x_end = int(round(playhead_x + (start_s - vis_end) * px_per_sec))
-        events.append(
-            f"Dialogue: 1,{_fmt_ass_time(vis_start)},{_fmt_ass_time(vis_end)},PitchBar,,0,0,0,,"
-            f"{{\\an7{clip}\\move({x_start},{y_px},{x_end},{y_px})\\p1}}m 0 0 l {bar_w} 0 {bar_w} {bar_h} 0 {bar_h}{{\\p0}}"
-        )
+        # Phase 1: Upcoming bright bar (until playhead hits start_s)
+        if start_s > vis_start + 0.02:
+            x1 = int(round(playhead_x + (start_s - vis_start) * px_per_sec))
+            x2 = int(round(playhead_x))
+            events.append(
+                f"Dialogue: 2,{_fmt_ass_time(vis_start)},{_fmt_ass_time(start_s)},PitchBar,,0,0,0,,"
+                f"{{\\an7{clip}\\move({x1},{y_top},{x2},{y_top})\\p1}}m 0 0 l {bar_w} 0 {bar_w} {bar_h} 0 {bar_h}{{\\p0}}"
+            )
 
-        # Active golden highlight bar right as the playhead crosses this note
-        if end_s > 0.05:
-            a_start = max(0.0, start_s)
-            a_end = min(duration_sec, end_s)
+        # Phase 2: Active golden bar (while playhead crosses note)
+        a_start = max(0.0, start_s)
+        a_end = min(duration_sec, end_s)
+        if a_end > a_start + 0.01:
             ax1 = int(round(playhead_x))
             ax2 = int(round(playhead_x - (a_end - a_start) * px_per_sec))
             events.append(
-                f"Dialogue: 2,{_fmt_ass_time(a_start)},{_fmt_ass_time(a_end)},PitchActive,,0,0,0,,"
-                f"{{\\an7{clip}\\move({ax1},{y_px},{ax2},{y_px})\\p1}}m 0 0 l {bar_w} 0 {bar_w} {bar_h} 0 {bar_h}{{\\p0}}"
+                f"Dialogue: 3,{_fmt_ass_time(a_start)},{_fmt_ass_time(a_end)},PitchActive,,0,0,0,,"
+                f"{{\\an7{clip}\\move({ax1},{y_top},{ax2},{y_top})\\p1}}m 0 0 l {bar_w} 0 {bar_w} {bar_h} 0 {bar_h}{{\\p0}}"
             )
+
+        # Phase 3: Passed dimmed bar (after note leaves playhead)
+        if vis_end > a_end + 0.02:
+            px1 = int(round(playhead_x - (a_end - start_s) * px_per_sec))
+            px2 = int(round(playhead_x - (vis_end - start_s) * px_per_sec))
+            events.append(
+                f"Dialogue: 1,{_fmt_ass_time(a_end)},{_fmt_ass_time(vis_end)},Shape,,0,0,0,,"
+                f"{{\\an7{clip}\\move({px1},{y_top},{px2},{y_top})\\c{bar_dim_bgr}\\1a&HA5&\\p1}}m 0 0 l {bar_w} 0 {bar_w} {bar_h} 0 {bar_h}{{\\p0}}"
+            )
+
+        # JOYSOUND syllable/word label directly underneath this pitch bar
+        raw_lbl = bar_labels.get(b_idx, "")
+        if raw_lbl:
+            lbl = _escape_ass_text(raw_lbl)
+            ly_txt = y_top + bar_h + int(round(syllable_fs * 0.65))
+            if start_s > vis_start + 0.02:
+                x1 = int(round(playhead_x + (start_s - vis_start) * px_per_sec))
+                x2 = int(round(playhead_x))
+                events.append(
+                    f"Dialogue: 2,{_fmt_ass_time(vis_start)},{_fmt_ass_time(start_s)},PitchSyllable,,0,0,0,,"
+                    f"{{\\an4{clip}\\move({x1},{ly_txt},{x2},{ly_txt})\\fs{syllable_fs}\\c&HFCF8FA&}}{lbl}"
+                )
+            if a_end > a_start + 0.01:
+                ax1 = int(round(playhead_x))
+                ax2 = int(round(playhead_x - (a_end - a_start) * px_per_sec))
+                events.append(
+                    f"Dialogue: 3,{_fmt_ass_time(a_start)},{_fmt_ass_time(a_end)},PitchSyllable,,0,0,0,,"
+                    f"{{\\an4{clip}\\move({ax1},{ly_txt},{ax2},{ly_txt})\\fs{syllable_fs + 2}\\b1\\c{active_bgr}}}{lbl}"
+                )
+            if vis_end > a_end + 0.02:
+                px1 = int(round(playhead_x - (a_end - start_s) * px_per_sec))
+                px2 = int(round(playhead_x - (vis_end - start_s) * px_per_sec))
+                events.append(
+                    f"Dialogue: 1,{_fmt_ass_time(a_end)},{_fmt_ass_time(vis_end)},PitchSyllable,,0,0,0,,"
+                    f"{{\\an4{clip}\\move({px1},{ly_txt},{px2},{ly_txt})\\fs{syllable_fs}\\c&HB8A394&\\1a&H80&}}{lbl}"
+                )
 
     # Playhead vertical indicator line (drawn above bars)
     events.append(
-        f"Dialogue: 3,0:00:00.00,{end_t},Shape,,0,0,0,,"
-        f"{{\\an7\\pos({playhead_x - 2},{box_y})\\c&HFFFFFF&\\alpha&H22&\\p1}}m 0 0 l 4 0 4 {box_h} 0 {box_h}{{\\p0}}"
+        f"Dialogue: 4,0:00:00.00,{end_t},Shape,,0,0,0,,"
+        f"{{\\an7\\pos({playhead_x - 2},{box_y})\\c&HFFFFFF&\\alpha&H18&\\p1}}m 0 0 l 4 0 4 {box_h} 0 {box_h}{{\\p0}}"
     )
 
 
@@ -896,53 +1070,60 @@ def build_ass_subtitles(
     pitch_bars: list[list[float]] | None = None,
     has_visualizer: bool = True,
     key_shift: int = 0,
+    lyric_scale: float = 1.0,
 ) -> str:
     is_portrait = height > width
-    scale = (width / 1080.0) if is_portrait else (height / 1080.0)
+    base_scale = (width / 1080.0) if is_portrait else (height / 1080.0)
+    user_scale = max(0.7, min(1.35, float(lyric_scale or 1.0)))
+    lscale = base_scale * user_scale
     has_any_translation = any((c.get("translation") or "").strip() for c in cues)
 
-    fs_active = int(round((62 if not is_portrait else 56) * scale))
-    fs_romaji = int(round((34 if not is_portrait else 32) * scale))
-    fs_trans = int(round((30 if not is_portrait else 28) * scale))
-    fs_side = int(round((35 if not is_portrait else 31) * scale))
-    fs_title = int(round((68 if not is_portrait else 60) * scale))
-    fs_artist = int(round((36 if not is_portrait else 32) * scale))
-    fs_badge = int(round((24 if not is_portrait else 24) * scale))
-    outline_px = max(2, int(round(4.0 * scale)))
-    shadow_px = max(1, int(round(2.5 * scale)))
-    margin_lr = int(round(width * (0.07 if not is_portrait else 0.08)))
+    # Big, bold TV-karaoke readable sizes at 1080p!
+    fs_active = int(round((92 if not is_portrait else 76) * lscale))
+    fs_romaji = int(round((48 if not is_portrait else 40) * lscale))
+    fs_trans = int(round((40 if not is_portrait else 34) * lscale))
+    fs_side = int(round((46 if not is_portrait else 38) * lscale))
+    fs_title = int(round((78 if not is_portrait else 66) * base_scale))
+    fs_artist = int(round((42 if not is_portrait else 36) * base_scale))
+    fs_badge = int(round((26 if not is_portrait else 25) * base_scale))
+    outline_px = max(3, int(round(5.0 * lscale)))
+    shadow_px = max(2, int(round(3.0 * lscale)))
+    margin_lr = int(round(width * (0.05 if not is_portrait else 0.06)))
+    max_text_w = int(width * (0.90 if not is_portrait else 0.88))
 
     # Vertical anchor positions (center Y of active lyric line)
     if show_pitch_guide:
-        y_center = int(height * (0.55 if (not is_portrait and has_any_translation) else (0.58 if not is_portrait else 0.48)))
+        y_center = int(height * (0.58 if (not is_portrait and has_any_translation) else (0.60 if not is_portrait else 0.50)))
     else:
-        y_center = int(height * (0.49 if (not is_portrait and has_any_translation) else (0.52 if not is_portrait else 0.47)))
+        y_center = int(height * (0.48 if (not is_portrait and has_any_translation) else (0.51 if not is_portrait else 0.46)))
     if has_visualizer:
-        y_center = min(y_center, int(height * (0.54 if has_any_translation else 0.56)))
+        y_center = min(y_center, int(height * (0.56 if has_any_translation else 0.59)))
 
-    y_prev = y_center - int(round(fs_active * 1.42))
-    y_romaji = y_center + int(round(fs_active * 0.86))
+    y_prev = y_center - int(round(fs_active * 1.15))
+    y_romaji = y_center + int(round(fs_active * 0.78))
     y_trans = (
-        (y_romaji + int(round(fs_romaji * 1.28)))
+        (y_romaji + int(round(fs_romaji * 1.18)))
         if show_romaji
-        else (y_center + int(round(fs_active * 0.86)))
+        else (y_center + int(round(fs_active * 0.78)))
     )
-    next_gap_mult = 1.38
     if show_romaji and has_any_translation:
-        next_gap_mult = 2.40
-    elif show_romaji or has_any_translation:
-        next_gap_mult = 1.78
-    y_next = y_center + int(round(fs_active * next_gap_mult))
-    y_dots = y_center - int(round(fs_active * 1.15))
+        y_next = y_trans + int(round(fs_trans * 1.48))
+    elif show_romaji:
+        y_next = y_romaji + int(round(fs_romaji * 1.38))
+    elif has_any_translation:
+        y_next = y_trans + int(round(fs_trans * 1.42))
+    else:
+        y_next = y_center + int(round(fs_active * 1.12))
+    y_dots = y_center - int(round(fs_active * 0.98))
 
     primary_fill = hex_to_ass(theme["accent"])
     text_white = hex_to_ass(theme["text_primary"])
-    romaji_col = hex_to_ass(theme["text_romaji"], alpha=18)
-    trans_col = hex_to_ass(theme["text_primary"], alpha=45)
-    dim_col = hex_to_ass(theme["text_dim"], alpha=60)
-    outline_col = hex_to_ass(theme["outline"], alpha=10)
+    romaji_col = hex_to_ass(theme["text_romaji"], alpha=16)
+    trans_col = hex_to_ass(theme["text_primary"], alpha=42)
+    dim_col = hex_to_ass(theme["text_dim"], alpha=55)
+    outline_col = hex_to_ass(theme["outline"], alpha=8)
     shadow_col = hex_to_ass("#000000", alpha=110)
-    pitch_bar_col = hex_to_ass(theme["pitch_bar"], alpha=32)
+    pitch_bar_col = hex_to_ass(theme["pitch_bar"], alpha=22)
     pitch_act_col = hex_to_ass(theme["pitch_active"], alpha=0)
 
     header = f"""[Script Info]
@@ -950,21 +1131,23 @@ Title: {_escape_ass_text(title or 'PROJECT RUKA Lyrics Video')}
 ScriptType: v4.00+
 PlayResX: {width}
 PlayResY: {height}
-WrapStyle: 0
+WrapStyle: 2
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: LyricActive,{font_name},{fs_active},{primary_fill},{text_white},{outline_col},{shadow_col},-1,0,0,0,100,100,0,0,1,{outline_px},{shadow_px},5,{margin_lr},{margin_lr},0,1
 Style: LyricHighlight,{font_name},{fs_active},{text_white},{text_white},{outline_col},{shadow_col},-1,0,0,0,100,100,0,0,1,{outline_px},{shadow_px},5,{margin_lr},{margin_lr},0,1
-Style: LyricRomaji,{font_name},{fs_romaji},{romaji_col},{romaji_col},{outline_col},{shadow_col},0,0,0,0,100,100,0.5,0,1,{max(1, outline_px - 1)},{max(1, shadow_px - 1)},5,{margin_lr},{margin_lr},0,1
-Style: LyricTrans,{font_name},{fs_trans},{trans_col},{trans_col},{outline_col},{shadow_col},0,-1,0,0,100,100,0.2,0,1,{max(1, outline_px - 1)},{max(1, shadow_px - 1)},5,{margin_lr},{margin_lr},0,1
-Style: LyricDim,{font_name},{fs_side},{dim_col},{dim_col},{outline_col},{shadow_col},0,0,0,0,100,100,0,0,1,{max(1, outline_px - 1)},{shadow_px},5,{margin_lr},{margin_lr},0,1
+Style: LyricRomaji,{font_name},{fs_romaji},{romaji_col},{romaji_col},{outline_col},{shadow_col},-1,0,0,0,100,100,0.4,0,1,{max(2, outline_px - 1)},{max(1, shadow_px - 1)},5,{margin_lr},{margin_lr},0,1
+Style: LyricTrans,{font_name},{fs_trans},{trans_col},{trans_col},{outline_col},{shadow_col},0,-1,0,0,100,100,0.2,0,1,{max(2, outline_px - 2)},{max(1, shadow_px - 1)},5,{margin_lr},{margin_lr},0,1
+Style: LyricDim,{font_name},{fs_side},{dim_col},{dim_col},{outline_col},{shadow_col},0,0,0,0,100,100,0,0,1,{max(2, outline_px - 2)},{shadow_px},5,{margin_lr},{margin_lr},0,1
 Style: TitleMain,{font_name},{fs_title},{text_white},{text_white},{outline_col},{shadow_col},-1,0,0,0,100,100,1,0,1,{outline_px},{shadow_px},5,{margin_lr},{margin_lr},0,1
-Style: TitleSub,{font_name},{fs_artist},{primary_fill},{primary_fill},{outline_col},{shadow_col},0,0,0,0,100,100,2,0,1,{max(1, outline_px - 1)},{shadow_px},5,{margin_lr},{margin_lr},0,1
-Style: CornerBadge,{font_name},{fs_badge},{hex_to_ass(theme['text_primary'], alpha=75)},{text_white},{outline_col},{shadow_col},-1,0,0,0,100,100,0.5,0,1,2,1,7,{int(width*0.04)},{int(width*0.04)},{int(height*0.032)},1
-Style: ChannelMark,{font_name},{max(18, fs_badge - 2)},{hex_to_ass(theme['text_primary'], alpha=105)},{text_white},{outline_col},{shadow_col},0,0,0,0,100,100,0.6,0,1,2,1,9,{int(width*0.04)},{int(width*0.04)},{int(height*0.032)},1
-Style: Countdown,{font_name},{int(round(fs_side * 1.1))},{primary_fill},{primary_fill},{outline_col},{shadow_col},-1,0,0,0,100,100,10,0,1,2,1,5,{margin_lr},{margin_lr},0,1
+Style: TitleSub,{font_name},{fs_artist},{primary_fill},{primary_fill},{outline_col},{shadow_col},0,0,0,0,100,100,2,0,1,{max(2, outline_px - 1)},{shadow_px},5,{margin_lr},{margin_lr},0,1
+Style: CornerBadge,{font_name},{fs_badge},{hex_to_ass(theme['text_primary'], alpha=65)},{text_white},{outline_col},{shadow_col},-1,0,0,0,100,100,0.5,0,1,2,1,7,{int(width*0.04)},{int(width*0.04)},{int(height*0.028)},1
+Style: ChannelMark,{font_name},{max(18, fs_badge - 2)},{hex_to_ass(theme['text_primary'], alpha=95)},{text_white},{outline_col},{shadow_col},0,0,0,0,100,100,0.6,0,1,2,1,9,{int(width*0.04)},{int(width*0.04)},{int(height*0.028)},1
+Style: Countdown,{font_name},{int(round(fs_side * 1.15))},{primary_fill},{primary_fill},{outline_col},{shadow_col},-1,0,0,0,100,100,12,0,1,2,1,5,{margin_lr},{margin_lr},0,1
+Style: PitchLabel,Arial,18,{text_white},{text_white},{outline_col},{shadow_col},-1,0,0,0,100,100,0,0,1,1,0,6,0,0,0,1
+Style: PitchSyllable,{font_name},22,{text_white},{text_white},{outline_col},{shadow_col},-1,0,0,0,100,100,0,0,1,2,1,4,0,0,0,1
 Style: Shape,Arial,10,{text_white},{text_white},&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
 Style: PitchBar,Arial,10,{pitch_bar_col},{pitch_bar_col},&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
 Style: PitchActive,Arial,10,{pitch_act_col},{pitch_act_col},&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
@@ -976,16 +1159,19 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     events: list[str] = []
     cx = width // 2
 
-    # Optional DAM/JOYSOUND-style scrolling pitch guide
+    # Optional Local AI Studio / JOYSOUND-style scrolling pitch guide with note labels & syllables
     if show_pitch_guide and pitch_bars:
         _append_pitch_guide_events(
             events=events,
             pitch_bars=pitch_bars,
+            cues=cues,
             duration_sec=duration_sec,
             width=width,
             height=height,
             is_portrait=is_portrait,
             key_shift=key_shift,
+            font_name=font_name,
+            theme=theme,
         )
 
     # Subtle channel watermark (top-right corner)
@@ -996,28 +1182,33 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             f"{{\\fad(400,400)}}{clean_channel}"
         )
 
-    # Title card (intro) & persistent corner badge
+    # Title card (intro) ONLY when vocals give at least 3.2s of intro space!
     clean_title = _escape_ass_text(title)
     clean_artist = _escape_ass_text(artist)
     if show_title_card and clean_title:
         first_lyric_start = cues[0]["start"] if cues else 6.0
-        intro_end = min(duration_sec, max(3.0, min(5.5, first_lyric_start - 0.4)))
-        if intro_end >= 2.2:
+        show_center_intro = first_lyric_start >= 3.2
+        if show_center_intro:
+            intro_end = min(duration_sec, min(5.5, first_lyric_start - 0.35))
+            t_fs = _fit_font_size(clean_title, fs_title, max_text_w)
             events.append(
                 f"Dialogue: 4,0:00:00.20,{_fmt_ass_time(intro_end)},TitleMain,,0,0,0,,"
-                f"{{\\pos({cx},{int(height * (0.43 if not show_pitch_guide else 0.47))})\\fad(450,650)}}{clean_title}"
+                f"{{\\pos({cx},{int(height * (0.45 if not show_pitch_guide else 0.50))})\\fs{t_fs}\\fad(450,600)}}{clean_title}"
             )
             if clean_artist:
                 events.append(
                     f"Dialogue: 4,0:00:00.35,{_fmt_ass_time(intro_end)},TitleSub,,0,0,0,,"
-                    f"{{\\pos({cx},{int(height * (0.52 if not show_pitch_guide else 0.56))})\\fad(450,650)}}{clean_artist}"
+                    f"{{\\pos({cx},{int(height * (0.55 if not show_pitch_guide else 0.59))})\\fad(450,600)}}{clean_artist}"
                 )
-        badge_start = intro_end if intro_end >= 2.2 else 0.0
+            badge_start = intro_end
+        else:
+            # Vocals start right away — skip centered intro card to prevent lyric collision!
+            badge_start = 0.0
         badge_text = f"{clean_title}  —  {clean_artist}" if clean_artist else clean_title
         if duration_sec > badge_start + 0.5:
             events.append(
                 f"Dialogue: 4,{_fmt_ass_time(badge_start)},{_fmt_ass_time(duration_sec)},CornerBadge,,0,0,0,,"
-                f"{{\\fad(500,500)}}{badge_text}"
+                f"{{\\fad(400,500)}}{badge_text}"
             )
 
     # Lyric cues
@@ -1044,51 +1235,60 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         # Previous line (dimmed above)
         if show_prev_next and idx > 0:
-            prev_text = _escape_ass_text(cues[idx - 1]["text"])
+            prev_raw = cues[idx - 1]["text"]
+            prev_text = _escape_ass_text(prev_raw)
             if prev_text:
+                p_fs = _fit_font_size(prev_raw, fs_side, max_text_w, min_scale=0.62)
                 events.append(
                     f"Dialogue: 2,{t_start},{t_end},LyricDim,,0,0,0,,"
-                    f"{{\\pos({cx},{y_prev})\\fad(140,140)}}{prev_text}"
+                    f"{{\\pos({cx},{y_prev})\\fs{p_fs}\\fad(140,140)}}{prev_text}"
                 )
 
-        # Active line (sweep karaoke OR clean highlight fade)
+        # Active line (sweep karaoke OR clean highlight fade) with auto-fit for long lines
+        act_fs = _fit_font_size(cue["text"], fs_active, max_text_w, min_scale=0.56)
         if karaoke_style == "sweep":
             sweep_dur = _natural_sweep_duration(cue["text"], cue_dur)
             active_body = _build_karaoke_tags(cue["text"], sweep_dur)
             events.append(
                 f"Dialogue: 3,{t_start},{t_end},LyricActive,,0,0,0,,"
-                f"{{\\pos({cx},{y_center})\\fad(140,180)}}{active_body}"
+                f"{{\\pos({cx},{y_center})\\fs{act_fs}\\fad(140,180)}}{active_body}"
             )
         else:
             active_body = _escape_ass_text(cue["text"])
             events.append(
                 f"Dialogue: 3,{t_start},{t_end},LyricHighlight,,0,0,0,,"
-                f"{{\\pos({cx},{y_center})\\fad(180,180)}}{active_body}"
+                f"{{\\pos({cx},{y_center})\\fs{act_fs}\\fad(180,180)}}{active_body}"
             )
 
         # Optional Japanese Romaji line directly below active line
-        romaji = _escape_ass_text(cue.get("romaji", ""))
+        romaji_raw = cue.get("romaji", "")
+        romaji = _escape_ass_text(romaji_raw)
         if show_romaji and romaji:
+            r_fs = _fit_font_size(romaji_raw, fs_romaji, max_text_w, min_scale=0.58)
             events.append(
                 f"Dialogue: 3,{t_start},{t_end},LyricRomaji,,0,0,0,,"
-                f"{{\\pos({cx},{y_romaji})\\fad(140,160)}}{romaji}"
+                f"{{\\pos({cx},{y_romaji})\\fs{r_fs}\\fad(140,160)}}{romaji}"
             )
 
         # Optional translation line (EN / ID)
-        translation = _escape_ass_text(cue.get("translation", ""))
+        trans_raw = cue.get("translation", "")
+        translation = _escape_ass_text(trans_raw)
         if translation:
+            tr_fs = _fit_font_size(trans_raw, fs_trans, max_text_w, min_scale=0.62)
             events.append(
                 f"Dialogue: 3,{t_start},{t_end},LyricTrans,,0,0,0,,"
-                f"{{\\pos({cx},{y_trans})\\fad(140,160)}}{translation}"
+                f"{{\\pos({cx},{y_trans})\\fs{tr_fs}\\fad(140,160)}}{translation}"
             )
 
         # Next line preview (dimmed below)
         if show_prev_next and idx + 1 < len(cues):
-            next_text = _escape_ass_text(cues[idx + 1]["text"])
+            next_raw = cues[idx + 1]["text"]
+            next_text = _escape_ass_text(next_raw)
             if next_text:
+                n_fs = _fit_font_size(next_raw, fs_side, max_text_w, min_scale=0.62)
                 events.append(
                     f"Dialogue: 2,{t_start},{t_end},LyricDim,,0,0,0,,"
-                    f"{{\\pos({cx},{y_next})\\fad(140,140)}}{next_text}"
+                    f"{{\\pos({cx},{y_next})\\fs{n_fs}\\fad(140,140)}}{next_text}"
                 )
 
     return header + "\n".join(events) + "\n"
@@ -1208,9 +1408,9 @@ def _run_ffmpeg_render(
 ) -> tuple[bool, str]:
     is_portrait = height > width
     vis_w = int(width * (0.76 if not is_portrait else 0.84))
-    vis_h = int(height * (0.14 if not is_portrait else 0.10))
+    vis_h = int(height * (0.10 if not is_portrait else 0.08))
     vis_x = (width - vis_w) // 2
-    vis_y = int(height * (0.80 if not is_portrait else 0.78))
+    vis_y = int(height * (0.87 if not is_portrait else 0.84))
 
     # Build background filter chain
     bg_chain = [
@@ -1275,17 +1475,17 @@ def _run_ffmpeg_render(
                 "-rc",
                 "vbr",
                 "-cq",
-                "20",
+                "25",
                 "-b:v",
-                "8M",
+                "2.5M",
                 "-maxrate",
-                "12M",
+                "4.5M",
                 "-bufsize",
-                "16M",
+                "6M",
             ]
         )
     else:
-        cmd.extend(["-c:v", "libx264", "-preset", "medium", "-crf", "19"])
+        cmd.extend(["-c:v", "libx264", "-preset", "medium", "-crf", "23", "-maxrate", "4.5M", "-bufsize", "6M"])
 
     cmd.extend(
         [
@@ -1307,27 +1507,30 @@ def _run_ffmpeg_render(
         ]
     )
 
-    proc = subprocess.Popen(
-        cmd,
-        cwd=str(work_dir),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        bufsize=1,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    stderr_log = work_dir / "ffmpeg_stderr.log"
+    with stderr_log.open("w", encoding="utf-8", errors="replace") as err_fh:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(work_dir),
+            stdout=subprocess.PIPE,
+            stderr=err_fh,
+            text=True,
+            bufsize=1,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
 
-    total_us = max(1.0, duration_sec * 1_000_000.0)
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        m = _TIME_US_RE.search(line)
-        if m and progress_cb:
-            us = float(m.group(1))
-            pct = 18 + int(min(1.0, us / total_us) * 76)
-            progress_cb(pct, f"Rendering video ({encoder})… {int(min(100, (us / total_us) * 100))}%")
+        total_us = max(1.0, duration_sec * 1_000_000.0)
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            m = _TIME_US_RE.search(line)
+            if m and progress_cb:
+                us = float(m.group(1))
+                pct = 18 + int(min(1.0, us / total_us) * 76)
+                progress_cb(pct, f"Rendering video ({encoder})… {int(min(100, (us / total_us) * 100))}%")
 
-    stderr_text = proc.stderr.read() if proc.stderr else ""
-    proc.wait()
+        proc.wait()
+
+    stderr_text = stderr_log.read_text(encoding="utf-8", errors="replace") if stderr_log.is_file() else ""
     if proc.returncode != 0 or not out_mp4.is_file():
         return False, stderr_text[-600:]
     return True, ""
@@ -1339,6 +1542,7 @@ def start_video_job(
     artist: str = "",
     channel_name: str = "",
     lrc_text: str = "",
+    romaji_text: str = "",
     translation_text: str = "",
     lrc_offset: float = 0.0,
     audio_mode: str = "instrumental",
@@ -1350,6 +1554,7 @@ def start_video_job(
     font_name: str = "Meiryo",
     karaoke_style: str = "sweep",
     visualizer: str = "wave",
+    lyric_scale: float = 1.0,
     show_romaji: bool = True,
     show_prev_next: bool = True,
     show_title_card: bool = True,
@@ -1409,6 +1614,7 @@ def start_video_job(
         "font_name": font_name or "Meiryo",
         "karaoke_style": karaoke_style,
         "visualizer": visualizer,
+        "lyric_scale": max(0.7, min(1.35, float(lyric_scale or 1.0))),
         "show_romaji": bool(show_romaji),
         "show_prev_next": bool(show_prev_next),
         "show_title_card": bool(show_title_card),
@@ -1419,6 +1625,7 @@ def start_video_job(
         "bg_blur": max(0, min(60, int(bg_blur))),
         "bg_dim": max(0.0, min(0.75, float(bg_dim))),
         "lrc_text": lrc_text,
+        "romaji_text": romaji_text,
         "translation_text": translation_text,
         "lrc_offset": float(lrc_offset),
         "encoder": caps["encoder"],
@@ -1491,6 +1698,7 @@ def _execute_video_job(video_id: str) -> None:
                 offset_sec=rec.get("lrc_offset", 0.0),
                 duration_sec=duration_sec,
                 include_romaji=rec["show_romaji"],
+                romaji_text=rec.get("romaji_text") or "",
                 translation_text=rec.get("translation_text") or "",
             )
             has_translation = any((c.get("translation") or "").strip() for c in cues)
@@ -1523,6 +1731,7 @@ def _execute_video_job(video_id: str) -> None:
                 pitch_bars=pitch_bars,
                 has_visualizer=(rec["visualizer"] != "none"),
                 key_shift=rec["key_shift"],
+                lyric_scale=float(rec.get("lyric_scale", 1.0)),
             )
             ass_work = work_dir / "lyrics.ass"
             ass_work.write_text(ass_text, encoding="utf-8-sig")

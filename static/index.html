@@ -889,6 +889,14 @@
               </select>
             </div>
 
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Lyrics Size</span>
+                <span class="mono" id="videoLyricScaleVal">1.00× (Large)</span>
+              </div>
+              <input type="range" id="videoLyricScale" min="0.75" max="1.30" step="0.05" value="1.00" />
+            </div>
+
             <!-- Custom Background Image / Video -->
             <div class="field">
               <label>Custom Background (optional image or looping video)</label>
@@ -960,6 +968,14 @@
                 <span class="mono" id="videoOffsetVal">0.00s</span>
               </div>
               <input type="range" id="videoLrcOffset" min="-10" max="10" step="0.1" value="0" />
+            </div>
+
+            <div class="field">
+              <div class="slider-label">
+                <label for="videoRomajiInput">Romaji Override (optional — edit any line to fix readings)</label>
+                <button class="btn-link small" id="btnAutoFillRomaji" type="button" style="background:none;border:0;padding:0">Auto-fill (Cutlet)</button>
+              </div>
+              <textarea id="videoRomajiInput" rows="4" class="mono-area" placeholder="Leave blank for automatic Romaji (cutlet), or click Auto-fill to edit individual lines..."></textarea>
             </div>
 
             <div class="field">

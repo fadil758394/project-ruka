@@ -227,6 +227,7 @@
       $("videoTitleInput").value = info.title || "";
       $("videoArtistInput").value = info.artist || "";
       $("videoLrcInput").value = info.lrc || "";
+      $("videoRomajiInput").value = "";
       $("videoLrcOffset").value = String(info.lrc_offset || 0);
       $("videoOffsetVal").textContent = `${Number(info.lrc_offset || 0).toFixed(2)}s`;
 
@@ -303,9 +304,63 @@
     return { timed, plain };
   }
 
+  const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const SMALL_KANA = /^[ぁぃぅぇぉゃゅょっゎァィゥェォャュョッヮー]$/;
+  const SYMBOL_ONLY_RE = /^[\s♪♫♩♬🎵🎶〜～・….\-—_]+$/;
+
+  function midiToNoteName(m) {
+    return `${NOTE_NAMES[((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`;
+  }
+
+  function splitLyricTokens(text) {
+    const clean = String(text || "").trim();
+    if (!clean || SYMBOL_ONLY_RE.test(clean)) return [];
+    if (!JP_RE.test(clean)) return clean.split(/\s+/).filter(Boolean);
+    const chars = Array.from(clean.replace(/\s+/g, ""));
+    const tokens = [];
+    for (const ch of chars) {
+      if (SMALL_KANA.test(ch) && tokens.length) tokens[tokens.length - 1] += ch;
+      else tokens.push(ch);
+    }
+    return tokens;
+  }
+
+  function buildPitchBarLabels(bars, cues) {
+    const labels = new Map();
+    if (!bars.length || !cues.length) return labels;
+    for (const cue of cues) {
+      const tokens = splitLyricTokens(cue.text);
+      if (!tokens.length) continue;
+      const matched = [];
+      for (let i = 0; i < bars.length; i++) {
+        const mid = 0.5 * (bars[i][0] + bars[i][1]) / 1000;
+        if (mid >= cue.start - 0.15 && mid < cue.end - 0.05) matched.push(i);
+      }
+      if (!matched.length) continue;
+      const nBars = matched.length;
+      const nTok = tokens.length;
+      if (nTok <= nBars) {
+        for (let t = 0; t < nTok; t++) {
+          const slot = Math.min(nBars - 1, Math.floor((t * nBars) / nTok));
+          const bi = matched[slot];
+          labels.set(bi, labels.has(bi) ? labels.get(bi) + tokens[t] : tokens[t]);
+        }
+      } else {
+        const joiner = JP_RE.test(cue.text) ? "" : " ";
+        for (let s = 0; s < nBars; s++) {
+          const t0 = Math.floor((s * nTok) / nBars);
+          const t1 = Math.floor(((s + 1) * nTok) / nBars);
+          if (t1 > t0) labels.set(matched[s], tokens.slice(t0, t1).join(joiner));
+        }
+      }
+    }
+    return labels;
+  }
+
   function parsePreviewCues(triggerRomaji = false) {
     const lrcText = $("videoLrcInput").value || "";
     const offset = Number($("videoLrcOffset").value || 0);
+    const { timed: rTimed, plain: rPlain } = parseLocalTranslationLines($("videoRomajiInput")?.value || "");
     const { timed: tTimed, plain: tPlain } = parseLocalTranslationLines($("videoTransInput").value || "");
     const rawEntries = [];
     let headerOffset = 0;
@@ -333,7 +388,7 @@
     rawEntries.sort((a, b) => a[0] - b[0]);
 
     const prevRomajiByText = {};
-    previewCues.forEach((c) => { if (c.romaji) prevRomajiByText[c.text] = c.romaji; });
+    previewCues.forEach((c) => { if (c.romajiAuto) prevRomajiByText[c.text] = c.romajiAuto; });
 
     const cues = [];
     let cIdx = 0;
@@ -344,6 +399,19 @@
       const start = Math.max(0, rawT + totalOffset);
       const nextStart = i + 1 < rawEntries.length ? Math.max(start + 0.4, rawEntries[i + 1][0] + totalOffset) : start + 6;
       const end = Math.min(nextStart, start + 12);
+
+      let romajiOverride = "";
+      if (rTimed.length) {
+        let best = rTimed[0];
+        let bestDiff = Math.abs(best[0] - rawT);
+        for (const pair of rTimed) {
+          const d = Math.abs(pair[0] - rawT);
+          if (d < bestDiff) { best = pair; bestDiff = d; }
+        }
+        if (bestDiff <= 1.2) romajiOverride = best[1];
+      } else if (rPlain.length && cIdx < rPlain.length) {
+        romajiOverride = rPlain[cIdx];
+      }
 
       let translation = "";
       if (tTimed.length) {
@@ -358,11 +426,13 @@
         translation = tPlain[cIdx];
       }
 
+      const romajiAuto = prevRomajiByText[text] || "";
       cues.push({
         start,
         end,
         text,
-        romaji: prevRomajiByText[text] || "",
+        romajiAuto,
+        romaji: romajiOverride || romajiAuto,
         translation,
       });
       cIdx++;
@@ -378,7 +448,7 @@
 
   async function fetchPreviewRomaji() {
     if (!$("chkVideoRomaji").checked) return;
-    const jpLines = [...new Set(previewCues.filter((c) => JP_RE.test(c.text) && !c.romaji).map((c) => c.text))];
+    const jpLines = [...new Set(previewCues.filter((c) => JP_RE.test(c.text) && !c.romajiAuto).map((c) => c.text))];
     if (!jpLines.length) return;
     try {
       const r = await fetch(apiUrl("/api/lyrics/romanize"), {
@@ -390,7 +460,12 @@
       const data = await r.json();
       const map = {};
       jpLines.slice(0, 250).forEach((orig, idx) => { map[orig] = (data.lines || [])[idx] || ""; });
-      previewCues.forEach((c) => { if (map[c.text]) c.romaji = map[c.text]; });
+      previewCues.forEach((c) => {
+        if (map[c.text]) {
+          c.romajiAuto = map[c.text];
+          if (!c.romaji) c.romaji = c.romajiAuto;
+        }
+      });
       drawPreview();
     } catch (_) {}
   }
@@ -484,130 +559,189 @@
     const artist = $("videoArtistInput").value.trim();
     const channel = $("videoChannelInput").value.trim();
 
-    // 2. Pitch guide ribbon
+    // 2. Local AI Studio / JOYSOUND-style pitch guide ribbon with note axis & syllables
     if (showPitch) {
-      const mx = w * (isPortrait ? 0.05 : 0.06);
+      const mx = w * (isPortrait ? 0.04 : 0.045);
+      const axisW = w * (isPortrait ? 0.055 : 0.036);
       const bw = w - mx * 2;
-      const bh = h * (isPortrait ? 0.13 : 0.19);
-      const by = h * (isPortrait ? 0.11 : 0.12);
-      const padY = bh * 0.14;
-      const innerH = bh - padY * 2;
-      const barH = Math.max(4, bh * 0.085);
+      const trackX = mx + axisW;
+      const trackW = bw - axisW;
+      const bh = h * (isPortrait ? 0.155 : 0.235);
+      const by = h * (isPortrait ? 0.095 : 0.088);
+      const padTop = bh * 0.11;
+      const padBot = bh * 0.19;
+      const innerH = Math.max(20, bh - padTop - padBot);
+      const barH = Math.max(5, bh * 0.078);
 
-      g.fillStyle = "rgba(9, 14, 22, 0.56)";
+      g.fillStyle = "rgba(9, 13, 24, 0.72)";
       g.fillRect(mx, by, bw, bh);
-      g.strokeStyle = "rgba(255,255,255,0.14)";
-      g.lineWidth = 1;
-      for (let i = 1; i < 5; i++) {
-        const ly = by + bh * (i / 5);
-        g.beginPath();
-        g.moveTo(mx, ly);
-        g.lineTo(mx + bw, ly);
-        g.stroke();
-      }
+      g.fillStyle = theme.accent + "88";
+      g.fillRect(mx, by, bw, 1.5);
+      g.fillRect(mx, by + bh - 1.5, bw, 1.5);
 
-      const winSec = isPortrait ? 4.2 : 5.5;
-      const phFrac = 0.24;
-      const phX = mx + bw * phFrac;
-      const pxPerSec = bw / winSec;
+      const winSec = isPortrait ? 4.2 : 5.6;
+      const phFrac = 0.22;
+      const phX = trackX + trackW * phFrac;
+      const pxPerSec = trackW / winSec;
       const tMin = t - winSec * phFrac - 0.5;
       const tMax = t + winSec * (1 - phFrac) + 0.5;
 
-      const sampleMidis = pitchBars.slice(0, 600).map((b) => Number(b[2]) + keyShift);
-      const pLow = Math.min(...sampleMidis) - 1;
-      const pHigh = Math.max(pLow + 10, Math.max(...sampleMidis) + 1);
+      const sampleMidis = pitchBars.slice(0, 800).map((b) => Number(b[2]) + keyShift);
+      let pLow = Math.floor(Math.min(...sampleMidis)) - 1.5;
+      let pHigh = Math.ceil(Math.max(...sampleMidis)) + 1.5;
+      if (pHigh - pLow < 12) {
+        const c = 0.5 * (pLow + pHigh);
+        pLow = c - 6;
+        pHigh = c + 6;
+      }
+      const midiToY = (mVal) => by + padTop + (1 - Math.max(0, Math.min(1, (mVal - pLow) / (pHigh - pLow)))) * innerH;
+
+      // Left note axis + C/F staff lines
+      const noteFs = Math.max(9, Math.round(bh * 0.088));
+      g.font = `700 ${noteFs}px ui-monospace, Consolas, monospace`;
+      g.textAlign = "right";
+      g.textBaseline = "middle";
+      for (let m = Math.ceil(pLow); m <= Math.floor(pHigh); m++) {
+        const isC = ((m % 12) + 12) % 12 === 0;
+        const isF = ((m % 12) + 12) % 12 === 5;
+        if (!isC && !isF && m % 3 !== 0) continue;
+        const ly = midiToY(m);
+        g.strokeStyle = isC ? theme.accent + "55" : "rgba(255,255,255,0.10)";
+        g.lineWidth = isC ? 1.2 : 0.7;
+        g.beginPath();
+        g.moveTo(trackX, ly);
+        g.lineTo(mx + bw, ly);
+        g.stroke();
+        if (isC || isF) {
+          g.fillStyle = isC ? theme.accent : "rgba(203,213,225,0.65)";
+          g.fillText(midiToNoteName(m), trackX - 5, ly);
+        }
+      }
+
+      const barLabels = buildPitchBarLabels(pitchBars, previewCues);
+      const sylFs = Math.max(9, Math.round(bh * 0.11));
 
       g.save();
       g.beginPath();
-      g.rect(mx, by, bw, bh);
+      g.rect(trackX, by, trackW, bh);
       g.clip();
-      for (const b of pitchBars) {
+
+      // Vertical phrase markers
+      g.strokeStyle = "rgba(255,255,255,0.18)";
+      g.lineWidth = 1;
+      for (const cue of previewCues) {
+        if (cue.start < tMin || cue.start > tMax) continue;
+        const lx = phX + (cue.start - t) * pxPerSec;
+        g.beginPath();
+        g.moveTo(lx, by);
+        g.lineTo(lx, by + bh);
+        g.stroke();
+      }
+
+      for (let bi = 0; bi < pitchBars.length; bi++) {
+        const b = pitchBars[bi];
         const s = b[0] / 1000;
         const e = b[1] / 1000;
         if (e < tMin || s > tMax) continue;
         const midi = Math.max(pLow, Math.min(pHigh, Number(b[2]) + keyShift));
-        const norm = (midi - pLow) / Math.max(1e-6, pHigh - pLow);
-        const yPx = by + padY + (1 - norm) * (innerH - barH);
+        const yCenter = midiToY(midi);
+        const yTop = yCenter - barH / 2;
         const xPx = phX + (s - t) * pxPerSec;
-        const wPx = Math.max(4, (e - s) * pxPerSec);
+        const wPx = Math.max(5, (e - s) * pxPerSec);
         const active = t >= s && t <= e;
-        g.fillStyle = active ? theme.pitch_active : theme.pitch_bar;
-        g.fillRect(xPx, yPx, wPx, barH);
+        const passed = e < t;
+        g.fillStyle = active ? theme.pitch_active : passed ? theme.pitch_bar + "55" : theme.pitch_bar;
+        g.fillRect(xPx, yTop, wPx, barH);
+
+        const lbl = barLabels.get(bi);
+        if (lbl) {
+          g.font = `${active ? "700" : "600"} ${active ? sylFs + 1 : sylFs}px ${font}`;
+          g.textAlign = "left";
+          g.textBaseline = "top";
+          g.lineWidth = 2;
+          g.strokeStyle = "rgba(0,0,0,0.85)";
+          g.strokeText(lbl, xPx, yTop + barH + 2);
+          g.fillStyle = active ? theme.pitch_active : passed ? "rgba(148,163,184,0.6)" : "#f8fafc";
+          g.fillText(lbl, xPx, yTop + barH + 2);
+        }
       }
       g.restore();
 
-      g.fillStyle = "rgba(255,255,255,0.85)";
+      g.fillStyle = "rgba(255,255,255,0.9)";
       g.fillRect(phX - 1.5, by, 3, bh);
     }
 
     // 3. Corner watermark & song badge
     g.textBaseline = "top";
     if (channel) {
-      g.font = `600 ${Math.max(11, Math.round(22 * scale))}px ${font}`;
+      g.font = `600 ${Math.max(11, Math.round(24 * scale))}px ${font}`;
       g.textAlign = "right";
-      g.fillStyle = "rgba(255,255,255,0.58)";
-      g.fillText(channel, w - w * 0.04, h * 0.032);
+      g.fillStyle = "rgba(255,255,255,0.62)";
+      g.fillText(channel, w - w * 0.04, h * 0.028);
     }
 
     const firstStart = previewCues.length ? previewCues[0].start : 6;
-    const introEnd = Math.max(3, Math.min(5.5, firstStart - 0.4));
-    const showIntroNow = showTitleCard && t < introEnd;
+    const showCenterIntro = showTitleCard && firstStart >= 3.2;
+    const introEnd = showCenterIntro ? Math.min(5.5, firstStart - 0.35) : 0;
+    const showIntroNow = showCenterIntro && t < introEnd;
     if (showTitleCard && !showIntroNow && title) {
-      g.font = `700 ${Math.max(11, Math.round(24 * scale))}px ${font}`;
+      g.font = `700 ${Math.max(11, Math.round(26 * scale))}px ${font}`;
       g.textAlign = "left";
-      g.fillStyle = "rgba(255,255,255,0.72)";
-      g.fillText(artist ? `${title}  —  ${artist}` : title, w * 0.04, h * 0.032);
+      g.fillStyle = "rgba(255,255,255,0.75)";
+      g.fillText(artist ? `${title}  —  ${artist}` : title, w * 0.04, h * 0.028);
     }
 
-    // 4. Active / Intro text
+    // 4. Active / Intro text (big TV-karaoke scale with auto-fit!)
+    const userScale = Number($("videoLyricScale")?.value || 1.0);
+    const lscale = scale * userScale;
     const cx = w / 2;
     g.textAlign = "center";
     g.textBaseline = "middle";
 
     let activeIdx = previewCues.findIndex((c) => t >= c.start && t <= c.end);
-    // If paused at 0s with no intro card, show first lyric as static preview!
     if (activeIdx === -1 && !showIntroNow && previewCues.length && t === 0) {
       activeIdx = 0;
     }
 
     const hasTrans = previewCues.some((c) => c.translation);
     let yCenter = showPitch
-      ? h * (isPortrait ? 0.48 : hasTrans ? 0.55 : 0.58)
-      : h * (isPortrait ? 0.47 : hasTrans ? 0.49 : 0.52);
-    if (hasVis) yCenter = Math.min(yCenter, h * (hasTrans ? 0.54 : 0.56));
+      ? h * (isPortrait ? 0.50 : hasTrans ? 0.58 : 0.60)
+      : h * (isPortrait ? 0.46 : hasTrans ? 0.48 : 0.51);
+    if (hasVis) yCenter = Math.min(yCenter, h * (hasTrans ? 0.56 : 0.59));
 
-    const fsAct = Math.round((isPortrait ? 56 : 62) * scale);
-    const fsRom = Math.round((isPortrait ? 32 : 34) * scale);
-    const fsTrans = Math.round((isPortrait ? 28 : 30) * scale);
-    const fsDim = Math.round((isPortrait ? 31 : 35) * scale);
+    const fsAct = Math.round((isPortrait ? 76 : 92) * lscale);
+    const fsRom = Math.round((isPortrait ? 40 : 48) * lscale);
+    const fsTrans = Math.round((isPortrait ? 34 : 40) * lscale);
+    const fsDim = Math.round((isPortrait ? 38 : 46) * lscale);
+    const maxW = w * (isPortrait ? 0.88 : 0.90);
 
     if (showIntroNow && title) {
-      g.font = `700 ${Math.round((isPortrait ? 60 : 68) * scale)}px ${font}`;
+      g.font = `700 ${Math.round((isPortrait ? 66 : 78) * scale)}px ${font}`;
       g.lineWidth = Math.max(2, 6 * scale);
       g.strokeStyle = "rgba(0,0,0,0.7)";
-      g.strokeText(title, cx, h * (showPitch ? 0.47 : 0.43), w * 0.86);
+      g.strokeText(title, cx, h * (showPitch ? 0.50 : 0.45), maxW);
       g.fillStyle = theme.text_primary;
-      g.fillText(title, cx, h * (showPitch ? 0.47 : 0.43), w * 0.86);
+      g.fillText(title, cx, h * (showPitch ? 0.50 : 0.45), maxW);
       if (artist) {
-        g.font = `500 ${Math.round((isPortrait ? 32 : 36) * scale)}px ${font}`;
+        g.font = `500 ${Math.round((isPortrait ? 36 : 42) * scale)}px ${font}`;
         g.fillStyle = theme.accent;
-        g.fillText(artist, cx, h * (showPitch ? 0.56 : 0.52), w * 0.86);
+        g.fillText(artist, cx, h * (showPitch ? 0.59 : 0.55), maxW);
       }
     } else if (activeIdx >= 0) {
       const cue = previewCues[activeIdx];
       if (showPrevNext && activeIdx > 0) {
         g.font = `500 ${fsDim}px ${font}`;
-        g.fillStyle = theme.text_dim + "aa";
-        g.fillText(previewCues[activeIdx - 1].text, cx, yCenter - fsAct * 1.42, w * 0.86);
+        g.fillStyle = theme.text_dim + "cc";
+        g.fillText(previewCues[activeIdx - 1].text, cx, yCenter - fsAct * 1.15, maxW);
       }
 
       // Active line with simulated karaoke sweep fill
       g.font = `700 ${fsAct}px ${font}`;
-      g.lineWidth = Math.max(2, 6 * scale);
-      g.strokeStyle = "rgba(0,0,0,0.78)";
-      g.strokeText(cue.text, cx, yCenter, w * 0.86);
+      g.lineWidth = Math.max(2, 6 * lscale);
+      g.strokeStyle = "rgba(0,0,0,0.8)";
+      g.strokeText(cue.text, cx, yCenter, maxW);
       g.fillStyle = theme.text_primary;
-      g.fillText(cue.text, cx, yCenter, w * 0.86);
+      g.fillText(cue.text, cx, yCenter, maxW);
 
       if ($("videoKaraokeStyle").value === "sweep") {
         const durCue = Math.max(0.4, cue.end - cue.start);
@@ -615,62 +749,65 @@
           ? Math.max(2.2, cue.text.length * 0.25)
           : Math.max(2.4, cue.text.split(/\s+/).length * 0.46);
         const frac = t === 0 && audioEl.paused ? 0.45 : Math.max(0, Math.min(1, (t - cue.start) / Math.min(durCue, est)));
-        const textW = Math.min(w * 0.86, g.measureText(cue.text).width);
+        const textW = Math.min(maxW, g.measureText(cue.text).width);
         g.save();
         g.beginPath();
         g.rect(cx - textW / 2, yCenter - fsAct, textW * frac, fsAct * 2);
         g.clip();
         g.fillStyle = theme.accent;
-        g.fillText(cue.text, cx, yCenter, w * 0.86);
+        g.fillText(cue.text, cx, yCenter, maxW);
         g.restore();
       }
 
-      const yRom = yCenter + fsAct * 0.86;
+      const yRom = yCenter + fsAct * 0.78;
       if (showRomaji && cue.romaji) {
-        g.font = `500 ${fsRom}px ${font}`;
-        g.lineWidth = Math.max(1.5, 3.5 * scale);
-        g.strokeText(cue.romaji, cx, yRom, w * 0.86);
+        g.font = `700 ${fsRom}px ${font}`;
+        g.lineWidth = Math.max(1.5, 4 * lscale);
+        g.strokeText(cue.romaji, cx, yRom, maxW);
         g.fillStyle = theme.text_romaji;
-        g.fillText(cue.romaji, cx, yRom, w * 0.86);
+        g.fillText(cue.romaji, cx, yRom, maxW);
       }
 
+      const yTr = showRomaji ? yRom + fsRom * 1.18 : yRom;
       if (cue.translation) {
-        const yTr = showRomaji ? yRom + fsRom * 1.28 : yRom;
         g.font = `italic 500 ${fsTrans}px ${font}`;
-        g.lineWidth = Math.max(1.5, 3 * scale);
-        g.strokeText(cue.translation, cx, yTr, w * 0.86);
-        g.fillStyle = "rgba(248,250,252,0.82)";
-        g.fillText(cue.translation, cx, yTr, w * 0.86);
+        g.lineWidth = Math.max(1.5, 3.2 * lscale);
+        g.strokeText(cue.translation, cx, yTr, maxW);
+        g.fillStyle = "rgba(248,250,252,0.86)";
+        g.fillText(cue.translation, cx, yTr, maxW);
       }
 
       if (showPrevNext && activeIdx + 1 < previewCues.length) {
-        const mult = showRomaji && hasTrans ? 2.4 : showRomaji || hasTrans ? 1.78 : 1.38;
+        let yNext = yCenter + fsAct * 1.12;
+        if (showRomaji && hasTrans) yNext = yTr + fsTrans * 1.48;
+        else if (showRomaji) yNext = yRom + fsRom * 1.38;
+        else if (hasTrans) yNext = yTr + fsTrans * 1.42;
         g.font = `500 ${fsDim}px ${font}`;
-        g.fillStyle = theme.text_dim + "aa";
-        g.fillText(previewCues[activeIdx + 1].text, cx, yCenter + fsAct * mult, w * 0.86);
+        g.fillStyle = theme.text_dim + "cc";
+        g.fillText(previewCues[activeIdx + 1].text, cx, yNext, maxW);
       }
     } else if (showCountdown && previewCues.length) {
       const nextCue = previewCues.find((c) => c.start > t && c.start - t <= 3.1);
       if (nextCue) {
         const rem = Math.ceil(nextCue.start - t);
         const dots = rem >= 3 ? "●   ●   ●" : rem === 2 ? "●   ●" : "●";
-        g.font = `700 ${Math.round(fsDim * 1.1)}px ${font}`;
+        g.font = `700 ${Math.round(fsDim * 1.15)}px ${font}`;
         g.fillStyle = theme.accent;
-        g.fillText(dots, cx, yCenter - fsAct * 1.1);
+        g.fillText(dots, cx, yCenter - fsAct * 0.98);
       }
     } else if (!previewCues.length && !showIntroNow) {
-      g.font = `500 ${Math.round(28 * scale)}px ${font}`;
+      g.font = `500 ${Math.round(32 * scale)}px ${font}`;
       g.fillStyle = "rgba(148,163,184,0.65)";
       g.fillText("Paste or import timed .LRC lyrics to preview", cx, yCenter);
     }
 
-    // 5. Decorative Visualizer mock strip (matches exact ffmpeg placement)
+    // 5. Visualizer strip below bigger lyrics (matches exact ffmpeg placement)
     const vis = $("videoVisualizerSelect").value;
     if (vis !== "none") {
       const vw = w * (isPortrait ? 0.84 : 0.76);
-      const vh = h * (isPortrait ? 0.10 : 0.14);
+      const vh = h * (isPortrait ? 0.08 : 0.10);
       const vx = (w - vw) / 2;
-      const vy = h * (isPortrait ? 0.78 : 0.80);
+      const vy = h * (isPortrait ? 0.84 : 0.87);
       if (vis === "bars") {
         const nBars = 42;
         const step = vw / nBars;
@@ -745,7 +882,50 @@
   });
 
   $("videoLrcInput").addEventListener("input", () => parsePreviewCues(true));
+  $("videoRomajiInput").addEventListener("input", () => parsePreviewCues(false));
   $("videoTransInput").addEventListener("input", () => parsePreviewCues(false));
+  $("videoLyricScale").addEventListener("input", (e) => {
+    const v = Number(e.target.value);
+    const lbl = v <= 0.85 ? "Small" : v <= 0.95 ? "Medium" : v <= 1.05 ? "Large" : v <= 1.2 ? "XL" : "TV XL";
+    $("videoLyricScaleVal").textContent = `${v.toFixed(2)}× (${lbl})`;
+    drawPreview();
+  });
+  $("btnAutoFillRomaji").addEventListener("click", async () => {
+    const lrcLines = ($("videoLrcInput").value || "").replace(/\r\n/g, "\n").split("\n");
+    const timed = [];
+    for (const raw of lrcLines) {
+      const line = raw.trim();
+      if (!line) continue;
+      TS_RE.lastIndex = 0;
+      const matches = [...line.matchAll(TS_RE)];
+      if (!matches.length) continue;
+      const last = matches[matches.length - 1];
+      const text = line.slice(last.index + last[0].length).trim();
+      const tsPrefix = line.slice(0, last.index + last[0].length);
+      if (text) timed.push({ tsPrefix, text });
+    }
+    if (!timed.length) {
+      toast("Add synced .LRC lyrics first", "error");
+      return;
+    }
+    try {
+      const r = await fetch(apiUrl("/api/lyrics/romanize"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lines: timed.map((x) => x.text) }),
+      });
+      if (!r.ok) throw new Error("Romanization failed");
+      const data = await r.json();
+      const romLines = data.lines || [];
+      $("videoRomajiInput").value = timed
+        .map((x, i) => `${x.tsPrefix} ${romLines[i] || ""}`.trimEnd())
+        .join("\n");
+      parsePreviewCues(false);
+      toast(`Filled Romaji using ${data.engine || "auto"} — edit any line freely!`, "success");
+    } catch (err) {
+      toast(err.message || "Could not auto-fill Romaji", "error");
+    }
+  });
   $("videoLrcOffset").addEventListener("input", (e) => {
     $("videoOffsetVal").textContent = `${Number(e.target.value).toFixed(2)}s`;
     parsePreviewCues(false);
@@ -867,6 +1047,7 @@
     fd.append("artist", $("videoArtistInput").value.trim());
     fd.append("channel_name", $("videoChannelInput").value.trim());
     fd.append("lrc_text", $("videoLrcInput").value);
+    fd.append("romaji_text", $("videoRomajiInput").value);
     fd.append("translation_text", $("videoTransInput").value);
     fd.append("lrc_offset", $("videoLrcOffset").value);
     fd.append("audio_mode", $("videoAudioMode").value);
@@ -878,6 +1059,7 @@
     fd.append("font_name", $("videoFontSelect").value);
     fd.append("karaoke_style", $("videoKaraokeStyle").value);
     fd.append("visualizer", $("videoVisualizerSelect").value);
+    fd.append("lyric_scale", $("videoLyricScale").value);
     fd.append("show_romaji", $("chkVideoRomaji").checked ? "true" : "false");
     fd.append("show_prev_next", $("chkVideoPrevNext").checked ? "true" : "false");
     fd.append("show_title_card", $("chkVideoTitleCard").checked ? "true" : "false");

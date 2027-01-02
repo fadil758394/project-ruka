@@ -246,6 +246,43 @@ def _kana_to_romaji(text: str) -> str:
 
 
 _KAKASI_INSTANCE = None
+_CUTLET_INSTANCE = None
+_CUTLET_TRIED = False
+
+
+def _get_cutlet():
+    """Return a Cutlet (MeCab + UniDic) Hepburn romanizer, shimming mojimoji via jaconv if needed."""
+    global _CUTLET_INSTANCE, _CUTLET_TRIED
+    if _CUTLET_TRIED:
+        return _CUTLET_INSTANCE
+    _CUTLET_TRIED = True
+    if importlib.util.find_spec("cutlet") is None or importlib.util.find_spec("fugashi") is None:
+        return None
+    try:
+        import sys
+        import types
+
+        if "mojimoji" not in sys.modules and importlib.util.find_spec("mojimoji") is None:
+            if importlib.util.find_spec("jaconv") is not None:
+                import jaconv  # type: ignore
+
+                mm = types.ModuleType("mojimoji")
+                mm.zen_to_han = lambda text, kana=True, digit=True, ascii=True: jaconv.z2h(
+                    text, kana=kana, digit=digit, ascii=ascii
+                )
+                mm.han_to_zen = lambda text, kana=True, digit=True, ascii=True: jaconv.h2z(
+                    text, kana=kana, digit=digit, ascii=ascii
+                )
+                sys.modules["mojimoji"] = mm
+
+        import cutlet  # type: ignore
+
+        inst = cutlet.Cutlet()
+        inst.use_foreign_spelling = False
+        _CUTLET_INSTANCE = inst
+    except Exception:
+        _CUTLET_INSTANCE = None
+    return _CUTLET_INSTANCE
 
 
 def _get_kakasi():
@@ -257,11 +294,45 @@ def _get_kakasi():
     return _KAKASI_INSTANCE
 
 
+def _polish_romaji(text: str) -> str:
+    import re
+
+    out = " ".join((text or "").split())
+    # Smooth a few very common MeCab splits in Japanese song lyrics
+    for pat, repl in (
+        (r"\bitsu mo\b", "itsumo"),
+        (r"\bdake do\b", "dakedo"),
+        (r"\byurete ita\b", "yureteita"),
+        (r"\bmatte ita\b", "matteita"),
+        (r"\bnaite ita\b", "naiteita"),
+        (r"\bmite ita\b", "miteita"),
+        (r"\bwaratte ita\b", "waratteita"),
+        (r"\baruite iru\b", "aruiteiru"),
+        (r"\bnaite iru\b", "naiteiru"),
+        (r"\bshite iru\b", "shiteiru"),
+        (r"\bde iru\b", "deiru"),
+        (r"\bwo\b", "o"),
+    ):
+        # Keep 'wo' as natural 'o'? Wait — karaoke singers often prefer 'wo' for clarity!
+        # Skip replacing wo->o so singers clearly distinguish を vs お.
+        if pat == r"\bwo\b":
+            continue
+        out = re.sub(pat, repl, out)
+    return out
+
+
 def romanize_japanese_line(text: str) -> str:
-    """Convert Japanese text (Kanji/Kana) into readable Hepburn Romaji."""
+    """Convert Japanese text (Kanji/Kana) into accurate, song-friendly Hepburn Romaji."""
     clean = (text or "").strip()
     if not clean:
         return ""
+    katsu = _get_cutlet()
+    if katsu is not None:
+        try:
+            rom = katsu.romaji(clean, capitalize=False)
+            return _polish_romaji(rom)
+        except Exception:
+            pass
     kks = _get_kakasi()
     if kks is not None:
         parts = kks.convert(clean)
@@ -270,13 +341,18 @@ def romanize_japanese_line(text: str) -> str:
             for p in parts
             if (p.get("hepburn") or p.get("orig") or "").strip()
         )
-        return " ".join(joined.split())
+        return _polish_romaji(joined)
     return _kana_to_romaji(clean)
 
 
 def romanize_lrc_lines(lines: list[str]) -> dict[str, Any]:
     """Romanize a list of lyric lines, returning converted lines and engine name."""
-    engine = "pykakasi" if _get_kakasi() is not None else "kana-fallback"
+    if _get_cutlet() is not None:
+        engine = "cutlet"
+    elif _get_kakasi() is not None:
+        engine = "pykakasi"
+    else:
+        engine = "kana-fallback"
     return {
         "engine": engine,
         "lines": [romanize_japanese_line(line) for line in lines],

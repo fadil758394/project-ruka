@@ -63,12 +63,50 @@ def test_build_ass_includes_pitch_guide_channel_and_translation():
         show_pitch_guide=True,
         pitch_bars=bars,
         key_shift=2,
+        lyric_scale=1.0,
     )
     assert "ChannelMark" in ass and "@MyKaraoke" in ass
     assert "LyricTrans" in ass and "Racing into the night" in ass
     assert "PitchBar" in ass and "PitchActive" in ass
+    assert "PitchLabel" in ass and "PitchSyllable" in ass
     assert "\\clip(" in ass and "\\move(" in ass
     assert "\\kf" in ass
+    # Bigger default lyrics at 1080p
+    assert "Style: LyricActive,Meiryo,92," in ass
+    # Intro card shown cleanly because first lyric starts at 4.0s (>= 3.2s)
+    assert "TitleMain,," in ass
+
+
+def test_cutlet_romaji_override_and_early_lyric_no_title_collision():
+    from app.lyrics_service import romanize_lrc_lines
+
+    rom = romanize_lrc_lines(["君の笑顔はいつもよりも", "背中を触って"])
+    assert rom["engine"] == "cutlet", rom
+    assert "kimi" in rom["lines"][0] and "kun" not in rom["lines"][0], rom["lines"][0]
+    assert "wa" in rom["lines"][0], rom["lines"][0]
+    assert "sawatte" in rom["lines"][1], rom["lines"][1]
+
+    # Explicit override replaces auto Romaji
+    cues = video_mod.parse_lrc(
+        "[00:00.11] 明日へ\n",
+        include_romaji=True,
+        romaji_text="[00:00.11] asu e\n",
+    )
+    assert cues[0]["romaji"] == "asu e"
+
+    # Early vocal (< 3.2s) skips centered TitleMain so it NEVER collides with lyric #1
+    ass = video_mod.build_ass_subtitles(
+        cues=cues,
+        width=1920,
+        height=1080,
+        theme=video_mod.VIDEO_THEMES["midnight_neon"],
+        duration_sec=10.0,
+        title="Early Start Song",
+        artist="Artist",
+        show_title_card=True,
+    )
+    assert "Dialogue: 4,0:00:00.20" not in ass
+    assert "CornerBadge,," in ass
 
 
 def test_build_youtube_metadata():

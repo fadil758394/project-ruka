@@ -34,7 +34,9 @@ def main() -> int:
     parser.add_argument("--artist", default="", help="Override artist name")
     parser.add_argument("--channel", default="", help="Optional channel watermark (e.g. @MyChannel)")
     parser.add_argument("--lrc", default="", help="Optional path to .lrc file (defaults to job's saved lyrics.lrc)")
+    parser.add_argument("--romaji", default="", help="Optional path to custom Romaji override .lrc/.txt file")
     parser.add_argument("--translation", default="", help="Optional path to translation .lrc/.txt file")
+    parser.add_argument("--lyric-scale", type=float, default=1.0, help="Lyrics font scale (0.75..1.30, default 1.0)")
     parser.add_argument("--offset", type=float, default=None, help="Override lyrics offset in seconds")
     parser.add_argument("--audio", choices=["instrumental", "original", "guide_mix"], default="instrumental")
     parser.add_argument("--guide-vocal-pct", type=float, default=15.0)
@@ -63,6 +65,7 @@ def main() -> int:
 
     info = get_job_preview_data(args.job)
     lrc_text = Path(args.lrc).read_text(encoding="utf-8", errors="ignore") if args.lrc else info["lrc"]
+    romaji_text = Path(args.romaji).read_text(encoding="utf-8", errors="ignore") if args.romaji else ""
     translation_text = (
         Path(args.translation).read_text(encoding="utf-8", errors="ignore") if args.translation else ""
     )
@@ -85,6 +88,7 @@ def main() -> int:
         artist=args.artist or info["artist"],
         channel_name=args.channel,
         lrc_text=lrc_text,
+        romaji_text=romaji_text,
         translation_text=translation_text,
         lrc_offset=offset,
         audio_mode=args.audio,
@@ -96,6 +100,7 @@ def main() -> int:
         font_name=args.font,
         karaoke_style=args.style,
         visualizer=args.visualizer,
+        lyric_scale=args.lyric_scale,
         show_romaji=not args.no_romaji,
         show_prev_next=not args.no_prev_next,
         show_title_card=not args.no_title_card,
