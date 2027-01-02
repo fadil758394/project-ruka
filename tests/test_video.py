@@ -109,6 +109,16 @@ def test_cutlet_romaji_override_and_early_lyric_no_title_collision():
     assert "CornerBadge,," in ass
 
 
+def test_unicode_content_disposition_header():
+    hdr = main_mod._content_disposition_attachment("カフネ", "mp4")
+    val = hdr["Content-Disposition"]
+    # Header value MUST be latin-1 encodable (prevents Starlette 500 error!)
+    val.encode("latin-1")
+    assert "filename=" in val
+    assert "filename*=UTF-8''" in val
+    assert "%E3%82%AB%E3%83%95%E3%83%8D.mp4" in val
+
+
 def test_build_youtube_metadata():
     meta = video_mod.build_youtube_metadata(
         title="Idol",

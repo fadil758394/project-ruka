@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-import shutil
 import ipaddress
+import re
+import shutil
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -148,6 +150,18 @@ def _is_local_host(host: str) -> bool:
         return ip.is_loopback or ip.is_private
     except ValueError:
         return False
+
+
+def _content_disposition_attachment(name: str, ext: str) -> dict[str, str]:
+    """Build an RFC 5987 HTTP-safe Content-Disposition header supporting Unicode titles (e.g. Japanese)."""
+    clean_name = (name or "download").replace('"', "_").replace("\r", "").replace("\n", "")
+    full_utf8 = f"{clean_name}.{ext}"
+    ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", clean_name).strip("._-") or "download"
+    return {
+        "Content-Disposition": (
+            f'attachment; filename="{ascii_stem}.{ext}"; filename*=UTF-8\'\'{quote(full_utf8)}'
+        )
+    }
 
 
 def _is_local_request(request: Request) -> bool:
@@ -364,18 +378,10 @@ def api_get_stem(
                     status_code=501,
                     detail="MP3 export requires ffmpeg (install imageio-ffmpeg or system ffmpeg). Download WAV instead.",
                 )
-        headers = (
-            {"Content-Disposition": f'attachment; filename="{safe_title}_{stem_name}.mp3"'}
-            if download
-            else None
-        )
+        headers = _content_disposition_attachment(f"{safe_title}_{stem_name}", "mp3") if download else None
         return FileResponse(mp3_path, media_type="audio/mpeg", headers=headers)
 
-    headers = (
-        {"Content-Disposition": f'attachment; filename="{safe_title}_{stem_name}.wav"'}
-        if download
-        else None
-    )
+    headers = _content_disposition_attachment(f"{safe_title}_{stem_name}", "wav") if download else None
     return FileResponse(wav_path, media_type="audio/wav", headers=headers)
 
 
@@ -987,11 +993,7 @@ def api_get_video_file(
     }
     ext = {"thumbnail": "jpg", "metadata": "txt"}.get(kind, kind)
     safe = rec.get("safe_name") or "lyrics_video"
-    headers = (
-        {"Content-Disposition": f'attachment; filename="{safe}.{ext}"'}
-        if download
-        else None
-    )
+    headers = _content_disposition_attachment(safe, ext) if download else None
     return FileResponse(target, media_type=media_types[kind], headers=headers)
 
 

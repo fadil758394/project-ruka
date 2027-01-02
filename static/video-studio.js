@@ -1143,10 +1143,10 @@
                   v.status === "completed"
                     ? `
                       <button class="btn btn-primary btn-xs" type="button" data-play-video="${esc(v.id)}" title="Watch video">▶</button>
-                      <a class="btn btn-secondary btn-xs" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/mp4?download=true`))}" title="Download MP4">MP4</a>
-                      <a class="btn btn-ghost btn-xs" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/srt?download=true`))}" title="Download SRT captions">SRT</a>
-                      <a class="btn btn-ghost btn-xs" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/ass?download=true`))}" title="Download ASS subtitles">ASS</a>
-                      ${v.files?.thumbnail ? `<a class="btn btn-ghost btn-xs" href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/thumbnail?download=true`))}" title="Download Thumbnail">JPG</a>` : ""}
+                      <a class="btn btn-secondary btn-xs" download href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/mp4?download=true`))}" title="Download MP4">MP4</a>
+                      <a class="btn btn-ghost btn-xs" download href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/srt?download=true`))}" title="Download SRT captions">SRT</a>
+                      <a class="btn btn-ghost btn-xs" download href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/ass?download=true`))}" title="Download ASS subtitles">ASS</a>
+                      ${v.files?.thumbnail ? `<a class="btn btn-ghost btn-xs" download href="${esc(apiUrl(`/api/video/jobs/${encodeURIComponent(v.id)}/file/thumbnail?download=true`))}" title="Download Thumbnail">JPG</a>` : ""}
                       ${v.youtube_meta ? `<button class="btn btn-ghost btn-xs" type="button" data-meta-video="${esc(v.id)}" title="Copy YouTube Title/Description/Tags">Info</button>` : ""}
                     `
                     : ""
