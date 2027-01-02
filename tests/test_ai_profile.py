@@ -12,7 +12,8 @@ def test_low_memory_cpu():
     p = ai.defaults(4, 0, 2)
     assert p["device"] == "cpu" and p["whisper_model"] == "tiny"
     assert p["segment"] == 3 and p["threads"] == 1
-    assert ai.defaults(8, 0, 4)["whisper_model"] == "base"
+    assert ai.defaults(8, 0, 8)["whisper_model"] == "base"
+    assert ai.defaults(16, 0, 4)["whisper_model"] == "tiny"
 
 
 def test_gpu_tiers():

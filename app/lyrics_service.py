@@ -3,6 +3,9 @@ from __future__ import annotations
 from .ai_profile import adaptive, profile
 
 import importlib.util
+import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -91,75 +94,76 @@ def search_lrclib(query: str, duration_sec: float | None = None) -> dict[str, An
     }
 
 
+class WorkerStopped(RuntimeError):
+    """The child exited before returning a usable transcription."""
+
+
+def _worker_command():
+    python = Path(sys.executable)
+    if python.name.lower() == "pythonw.exe":
+        python = python.with_name("python.exe")
+    return [str(python), "-EsB", "-m", "app.whisper_worker"]
+
+
+def _run_worker(request):
+    try:
+        child = subprocess.run(
+            _worker_command(), cwd=Path(__file__).resolve().parent.parent,
+            input=json.dumps(request).encode("utf-8"), stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=3600,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Whisper timed out. Try a shorter track or load a timed .LRC file.") from exc
+    except OSError as exc:
+        raise RuntimeError("Could not start Whisper. Run Project Ruka AI Setup and restart Ruka.") from exc
+    if child.returncode:
+        code = f"0x{child.returncode & 0xffffffff:08X}"
+        print(f"Whisper worker stopped ({code}, {request['device']}, {request['model_size']})", flush=True)
+        raise WorkerStopped(f"Whisper stopped ({code}). Saved lyrics are unchanged. Try AI Setup or load an .LRC file.")
+    try:
+        result = json.loads(child.stdout)
+    except (ValueError, UnicodeError):
+        result = None
+    if isinstance(result, dict) and result.get("error"):
+        if result["error"] == "gpu" and request["device"] == "cuda":
+            raise WorkerStopped("Whisper GPU processing failed.")
+        print("Whisper worker error:", result.get("kind"), flush=True)
+        raise RuntimeError("Whisper could not transcribe this track. Check the model download or load an .LRC file.")
+    if not isinstance(result, dict) or not isinstance(result.get("lrc"), str) or result.get("source") != "whisper":
+        raise WorkerStopped("Whisper returned no usable result. Saved lyrics are unchanged.")
+    return result
+
+
 @adaptive
 def generate_whisper_lrc(
     audio_path: Path,
     language: str | None = None,
     model_size: str = "small",
 ) -> dict[str, Any]:
-    """Transcribe an audio stem (ideally vocals.wav) into a synced .lrc string using faster-whisper."""
+    """Serialize with other AI tasks, keeping native inference outside the studio."""
     if not detect_whisper_available():
         raise RuntimeError(
             "Whisper is unavailable. Open Project Ruka AI Setup from Windows Start, then restart Ruka. You can also load a timed .LRC file."
         )
-
     settings = profile()
     if model_size == "auto":
         model_size = settings["whisper_model"]
     if model_size not in {"tiny", "base", "small", "medium", "large-v3"}:
         model_size = "small"
-
-    clean_lang = (language or "").strip().lower() or None
-    audio_16k = _load_mono_16k(audio_path)
-
-    device = "cpu"
-    compute_type = "int8"
-    has_cuda = False
+    light = settings["device"] == "cpu" and model_size == "tiny"
+    request = dict(audio_path=str(audio_path.resolve()), language=(language or "").strip().lower() or None,
+                   device=settings["device"], model_size=model_size, lightweight=light,
+                   threads=min(2, settings["threads"]) if light else settings["threads"])
     try:
-        import torch  # type: ignore
+        return _run_worker(request)
+    except WorkerStopped:
+        if light:
+            raise
+        print("Whisper retrying once in a new CPU worker with the tiny model.", flush=True)
+    request.update(device="cpu", model_size="tiny", threads=min(2, settings["threads"]), lightweight=True)
+    return _run_worker(request)
 
-        if settings["device"] == "cuda":
-            device = "cuda"
-            compute_type = "float16"
-            has_cuda = True
-    except Exception:
-        pass
-
-    from faster_whisper import WhisperModel  # type: ignore
-
-    model = WhisperModel(model_size, device=device, compute_type=compute_type, cpu_threads=settings["threads"])
-    try:
-        segments, info = model.transcribe(
-            audio_16k,
-            language=clean_lang,
-            vad_filter=True,
-            beam_size=5,
-        )
-        lrc_lines: list[str] = []
-        for seg in segments:
-            text = (seg.text or "").strip()
-            if not text:
-                continue
-            lrc_lines.append(f"{format_lrc_timestamp(seg.start)} {text}")
-        detected_lang = getattr(info, "language", None) or clean_lang or "auto"
-    finally:
-        del model
-        if has_cuda:
-            try:
-                import torch  # type: ignore
-
-                torch.cuda.empty_cache()
-            except Exception:
-                pass
-
-    return {
-        "lrc": "\n".join(lrc_lines),
-        "lines": len(lrc_lines),
-        "language": detected_lang,
-        "model": model_size,
-        "device": device,
-        "source": "whisper",
-    }
 
 _KANA_DIGRAPHS = {
     "きゃ": "kya", "きゅ": "kyu", "きょ": "kyo",

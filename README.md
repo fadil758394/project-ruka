@@ -96,6 +96,14 @@ See [Windows build instructions](packaging/windows/README.md) for maintainers.
 No Firebase or Supabase credentials are required. Legacy signed links still work until expiry. Treat the code as a password.
 Anyone who gets it can save or forward the instrumental and included extras.
 
+### Local Whisper in v0.3.1
+
+Whisper runs in a separate process. CPU systems with up to four logical
+processors use the tiny model in Auto mode. If a larger model or GPU worker
+exits unexpectedly, Ruka tries a fresh lightweight CPU worker once. If that
+fails, the studio displays an error and keeps the previous lyrics. Note the
+exit code when reporting a crash. You can load a timed LRC file instead.
+
 ### Shared lyrics and vocal guides in v0.3.1
 
 Listeners can skip **Download AI engines**. Select **Play** to load the timed

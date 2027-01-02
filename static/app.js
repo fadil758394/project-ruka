@@ -1274,12 +1274,15 @@
     } else if (!cloud && !ready && !currentLyrics.length) {
       message = "Load an .LRC file, or open Project Ruka AI Setup from Windows Start and restart Ruka to generate lyrics.";
     }
+    if (!cloud && whisperFailure && currentJob?.id === whisperFailure.jobId) message = whisperFailure.message;
     help.textContent = message;
     help.classList.toggle("hidden", !message);
   }
 
   let whisperBusy = false;
+  let whisperFailure = null;
   function setLyrics(entries, label = "", rawText = "") {
+    whisperFailure = null;
     currentLyrics = entries || [];
     currentRawLrc = rawText || "";
     updateLyricsTools();
@@ -1488,11 +1491,13 @@
       if (!currentJob || currentJob.isCloud || !healthState.ai?.whisper_available || whisperBusy) return;
       const jobId = currentJob.id;
       whisperBusy = true;
+      whisperFailure = null;
+      updateLyricsTools();
       const btn = $("btnGenerateWhisperLrc");
       const lang = $("whisperLangSelect")?.value || "";
       btn.disabled = true;
       btn.textContent = "Transcribing…";
-      toast("Menjalankan Whisper AI pada vocals.wav… (pertama kali akan download model ~460 MB)");
+      toast("Transcribing in a separate process. First use downloads the model.");
       try {
         const r = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(currentJob.id)}/lyrics/whisper`), {
           method: "POST",
@@ -1515,7 +1520,10 @@
         setLyrics(parsed, `Whisper (${data.language || "auto"})`, rawLrc);
         toast(`Generated ${parsed.length} LRC lines via Whisper (${data.device?.toUpperCase() || "AI"})!`, "success");
       } catch (err) {
-        if (currentJob?.id === jobId) toast(err.message || "Whisper gagal dijalankan", "error");
+        if (currentJob?.id === jobId) {
+          whisperFailure = { jobId, message: err.message || "Whisper failed. Load a timed .LRC file." };
+          toast(whisperFailure.message, "error");
+        }
       } finally {
         whisperBusy = false;
         updateLyricsTools();
