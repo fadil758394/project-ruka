@@ -16,7 +16,11 @@ def transcribe(audio_path, language, model_size, device, threads, lightweight):
     model = WhisperModel(model_size, device=device, cpu_threads=threads,
                          compute_type="float16" if device == "cuda" else "int8")
     segments, info = model.transcribe(
-        audio, language=language, vad_filter=True, beam_size=1 if lightweight else 5,
+        audio,
+        language=language,
+        vad_filter=True,
+        beam_size=1 if lightweight else 5,
+        condition_on_previous_text=False,
     )
     lines = []
     for segment in segments:

@@ -1408,13 +1408,204 @@
       }
     });
   }
+  let alignRows = [];
+  let alignJobId = "";
+
+  function switchLrcEditorTab(tab) {
+    const isAlign = tab === "align";
+    $("btnLrcTabAlign")?.classList.toggle("active", isAlign);
+    $("btnLrcTabRaw")?.classList.toggle("active", !isAlign);
+    $("lrcAlignPane")?.classList.toggle("hidden", !isAlign);
+    $("lrcRawPane")?.classList.toggle("hidden", isAlign);
+    if (!isAlign && $("lrcEditorTextarea")) {
+      $("lrcEditorTextarea").value = currentRawLrc || "";
+    }
+  }
+
+  function renderAlignTable() {
+    const tbody = $("lrcAlignTableBody");
+    const wrap = $("lrcAlignResultWrap");
+    if (!tbody || !wrap) return;
+    if (!alignRows.length) {
+      wrap.classList.add("hidden");
+      tbody.innerHTML = "";
+      return;
+    }
+    wrap.classList.remove("hidden");
+    tbody.innerHTML = alignRows
+      .map(
+        (row, idx) => `
+          <tr class="${row.include ? "" : "excluded"}" data-align-idx="${idx}">
+            <td><input type="checkbox" data-align-inc="${idx}" ${row.include ? "checked" : ""} /></td>
+            <td><input type="text" class="lrc-align-ts" data-align-ts="${idx}" value="${escapeHtml(row.timestamp)}" /></td>
+            <td class="lrc-align-old">${escapeHtml(row.old_text || "—")}</td>
+            <td><input type="text" class="lrc-align-new" data-align-new="${idx}" value="${escapeHtml(row.new_text || "")}" /></td>
+            <td><span class="align-badge ${escapeHtml(row.status)}">${escapeHtml(row.status)}</span></td>
+          </tr>
+        `
+      )
+      .join("");
+
+    tbody.querySelectorAll("[data-align-inc]").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        const idx = Number(chk.dataset.alignInc);
+        alignRows[idx].include = chk.checked;
+        chk.closest("tr")?.classList.toggle("excluded", !chk.checked);
+      });
+    });
+    tbody.querySelectorAll("[data-align-ts]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        alignRows[Number(inp.dataset.alignTs)].timestamp = inp.value.trim();
+      });
+    });
+    tbody.querySelectorAll("[data-align-new]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const idx = Number(inp.dataset.alignNew);
+        alignRows[idx].new_text = inp.value;
+        if (inp.value.trim() && !alignRows[idx].include) {
+          alignRows[idx].include = true;
+          const tr = inp.closest("tr");
+          if (tr) {
+            tr.classList.remove("excluded");
+            const chk = tr.querySelector("[data-align-inc]");
+            if (chk) chk.checked = true;
+          }
+        }
+      });
+    });
+  }
+
+  async function runLyricsAlignPreview() {
+    if (!currentRawLrc || !currentRawLrc.trim()) {
+      toast("Load or generate timed Whisper .LRC lyrics first.", "error");
+      return;
+    }
+    const plain = ($("lrcPlainInput")?.value || "").trim();
+    if (!plain) {
+      toast("Paste official plain lyrics first (or click Fetch Official Text).", "error");
+      return;
+    }
+    const mode = $("lrcAlignMode")?.value || "smart";
+    const btn = $("btnPreviewAlign");
+    if (btn) { btn.disabled = true; btn.textContent = "Aligning…"; }
+    try {
+      const r = await fetch(apiUrl("/api/lyrics/align"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timed_lrc: currentRawLrc,
+          plain_lyrics: plain,
+          mode,
+        }),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || "Alignment failed");
+      alignRows = Array.isArray(data.rows) ? data.rows : [];
+      const st = data.stats || {};
+      const parts = Object.entries(st).map(([k, v]) => `${v} ${k}`);
+      if ($("lrcAlignSummary")) {
+        $("lrcAlignSummary").textContent = `Aligned (${data.mode}): ${parts.join(" · ")}. Review or edit any row below, then click Save.`;
+      }
+      renderAlignTable();
+    } catch (err) {
+      toast(err.message || "Alignment failed", "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "⇄ Preview Merge"; }
+    }
+  }
+
+  async function fetchPlainLyricsForAlign() {
+    if (!currentJob) return;
+    const defaultQuery = (currentJob.title || "").replace(/[_-]+/g, " ").trim();
+    const q = window.prompt("Search official plain lyrics on LRCLIB (title + artist):", defaultQuery);
+    if (!q || !q.trim()) return;
+    const btn = $("btnFetchPlainLyrics");
+    if (btn) { btn.disabled = true; btn.textContent = "Searching…"; }
+    try {
+      const durParam = mixer.duration ? `&duration=${encodeURIComponent(Math.round(mixer.duration))}` : "";
+      const r = await fetch(apiUrl(`/api/lyrics/search?q=${encodeURIComponent(q.trim())}${durParam}`));
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || "LRCLIB search failed");
+      const pick = data.best_plain || data.best;
+      if (!pick || !(pick.plainLyrics || pick.syncedLyrics)) {
+        toast("No lyrics found on LRCLIB for that query.", "error");
+        return;
+      }
+      let plain = (pick.plainLyrics || "").trim();
+      if (!plain && pick.syncedLyrics) {
+        plain = pick.syncedLyrics.replace(/^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*/gm, "").trim();
+      }
+      if ($("lrcPlainInput")) $("lrcPlainInput").value = plain;
+      toast(`Loaded official text: ${pick.trackName || q}`, "success");
+      if (currentRawLrc && currentRawLrc.trim()) {
+        await runLyricsAlignPreview();
+      }
+    } catch (err) {
+      toast(err.message || "Failed to fetch plain lyrics", "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔍 Fetch Official Text"; }
+    }
+  }
+
+  if ($("btnLrcTabAlign")) $("btnLrcTabAlign").addEventListener("click", () => switchLrcEditorTab("align"));
+  if ($("btnLrcTabRaw")) $("btnLrcTabRaw").addEventListener("click", () => switchLrcEditorTab("raw"));
+  if ($("btnPreviewAlign")) $("btnPreviewAlign").addEventListener("click", runLyricsAlignPreview);
+  if ($("btnFetchPlainLyrics")) $("btnFetchPlainLyrics").addEventListener("click", fetchPlainLyricsForAlign);
+  if ($("btnCancelAlignEdit")) {
+    $("btnCancelAlignEdit").addEventListener("click", () => {
+      if ($("lrcEditorWrap")) $("lrcEditorWrap").classList.add("hidden");
+    });
+  }
+  if ($("btnClearAlignPreview")) {
+    $("btnClearAlignPreview").addEventListener("click", () => {
+      alignRows = [];
+      renderAlignTable();
+    });
+  }
+  if ($("btnSaveAlignedLrc")) {
+    $("btnSaveAlignedLrc").addEventListener("click", async () => {
+      const headers = (currentRawLrc || "")
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => /^\[[a-zA-Z]+:[^\]]*\]$/.test(l));
+      const bodyLines = alignRows
+        .filter((r) => r.include && (r.new_text || "").trim() && /^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]$/.test((r.timestamp || "").trim()))
+        .map((r) => `${r.timestamp.trim()} ${r.new_text.trim()}`);
+      const merged = headers.concat(bodyLines).join("\n").trim();
+      const parsed = parseLrc(merged);
+      if (!parsed.length) {
+        toast("No valid timed lyric lines to save.", "error");
+        return;
+      }
+      if (currentJob) {
+        try { localStorage.setItem(`ruka_lrc_${currentJob.id}`, merged); } catch (_) {}
+        await saveJobLyricsToServer(currentJob.id, merged);
+      }
+      setLyrics(parsed, "aligned", merged);
+      if ($("lrcEditorTextarea")) $("lrcEditorTextarea").value = merged;
+      $("lrcEditorWrap").classList.add("hidden");
+      toast(`Saved ${parsed.length} aligned lyric lines (timestamps kept)!`, "success");
+    });
+  }
+
   if ($("btnEditLrc")) {
     $("btnEditLrc").addEventListener("click", () => {
       const wrap = $("lrcEditorWrap");
       const ta = $("lrcEditorTextarea");
       if (!wrap || !ta) return;
       const opening = wrap.classList.contains("hidden");
-      if (opening) ta.value = currentRawLrc || "";
+      if (opening) {
+        if ((currentJob?.id || "") !== alignJobId) {
+          alignJobId = currentJob?.id || "";
+          alignRows = [];
+          if ($("lrcPlainInput")) $("lrcPlainInput").value = "";
+          renderAlignTable();
+        }
+        ta.value = currentRawLrc || "";
+        // Default straight to Replace Text when timed Whisper LRC is already loaded!
+        switchLrcEditorTab(currentRawLrc && currentRawLrc.trim() ? "align" : "raw");
+      }
       wrap.classList.toggle("hidden", !opening);
     });
   }
@@ -1478,7 +1669,20 @@
         if (!r.ok) throw new Error(data.detail || "LRCLIB search failed");
 
         if (!data.best || !data.best.syncedLyrics) {
-          toast("No synced lyrics found. Load a timed .LRC file or ask the owner for lyrics.", "error");
+          const plainText = data.best_plain?.plainLyrics?.trim();
+          if (plainText && currentRawLrc && currentRawLrc.trim()) {
+            const usePlain = window.confirm(
+              `No synced .LRC found on LRCLIB, but official plain lyrics were found for "${data.best_plain.trackName || q}".\n\nKeep your existing timestamps and replace the text with these official lyrics?`
+            );
+            if (usePlain) {
+              $("lrcEditorWrap")?.classList.remove("hidden");
+              switchLrcEditorTab("align");
+              if ($("lrcPlainInput")) $("lrcPlainInput").value = plainText;
+              await runLyricsAlignPreview();
+              return;
+            }
+          }
+          toast("No synced lyrics found. Load a timed .LRC file or paste plain lyrics in Edit.", "error");
           return;
         }
         const rawLrc = data.best.syncedLyrics;

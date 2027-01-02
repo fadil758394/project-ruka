@@ -272,10 +272,59 @@
               </div>
               <p id="lyricsHelp" class="muted small hidden" role="status"></p>
               <div class="lrc-editor-wrap hidden" id="lrcEditorWrap">
-                <textarea id="lrcEditorTextarea" rows="7" placeholder="[00:12.00] Tempel atau perbaiki baris lirik .lrc di sini..."></textarea>
-                <div class="lrc-editor-actions">
-                  <button class="btn btn-primary btn-sm" id="btnSaveLrcEdit" type="button">💾 Simpan LRC</button>
-                  <button class="btn btn-ghost btn-sm" id="btnCancelLrcEdit" type="button">Batal</button>
+                <div class="lrc-editor-tabs">
+                  <button class="chip active" id="btnLrcTabAlign" type="button">Replace Text (Keep Timestamps)</button>
+                  <button class="chip" id="btnLrcTabRaw" type="button">Raw .LRC</button>
+                </div>
+
+                <!-- Mode A: Replace Text (Keep Whisper Timestamps) -->
+                <div id="lrcAlignPane">
+                  <div class="lrc-align-head">
+                    <span class="muted small">Paste official plain lyrics below (no timestamps needed). Whisper's timestamps stay intact!</span>
+                    <div class="lrc-align-tools">
+                      <select id="lrcAlignMode" class="btn btn-ghost btn-sm" style="padding:4px 7px;">
+                        <option value="smart" selected>Smart Align (JP/EN)</option>
+                        <option value="index">1-to-1 Line Order</option>
+                      </select>
+                      <button class="btn btn-secondary btn-sm" id="btnFetchPlainLyrics" type="button">🔍 Fetch Official Text</button>
+                    </div>
+                  </div>
+                  <textarea id="lrcPlainInput" rows="6" placeholder="Paste official lyrics here (one line per lyric, no timestamps needed)..."></textarea>
+                  <div class="lrc-editor-actions">
+                    <button class="btn btn-primary btn-sm" id="btnPreviewAlign" type="button">⇄ Preview Merge</button>
+                    <button class="btn btn-ghost btn-sm" id="btnCancelAlignEdit" type="button">Batal</button>
+                  </div>
+
+                  <div id="lrcAlignResultWrap" class="hidden">
+                    <div class="lrc-align-summary" id="lrcAlignSummary"></div>
+                    <div class="lrc-align-table-wrap">
+                      <table class="lrc-align-table">
+                        <thead>
+                          <tr>
+                            <th style="width:30px">On</th>
+                            <th style="width:104px">Time</th>
+                            <th>Old (Whisper)</th>
+                            <th>New (Official)</th>
+                            <th style="width:76px">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody id="lrcAlignTableBody"></tbody>
+                      </table>
+                    </div>
+                    <div class="lrc-editor-actions">
+                      <button class="btn btn-primary btn-sm" id="btnSaveAlignedLrc" type="button">💾 Save Aligned LRC</button>
+                      <button class="btn btn-ghost btn-sm" id="btnClearAlignPreview" type="button">Reset</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Mode B: Raw .LRC Editor -->
+                <div id="lrcRawPane" class="hidden">
+                  <textarea id="lrcEditorTextarea" rows="7" placeholder="[00:12.00] Tempel atau perbaiki baris lirik .lrc di sini..."></textarea>
+                  <div class="lrc-editor-actions">
+                    <button class="btn btn-primary btn-sm" id="btnSaveLrcEdit" type="button">💾 Simpan LRC</button>
+                    <button class="btn btn-ghost btn-sm" id="btnCancelLrcEdit" type="button">Batal</button>
+                  </div>
                 </div>
               </div>
               <div class="lyrics-stage hidden" id="lyricsStage">

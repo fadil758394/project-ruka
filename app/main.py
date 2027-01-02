@@ -37,6 +37,7 @@ from .config import (
     VIDEOS_DIR,
 )
 from .lyrics_service import (
+    align_plain_lyrics_to_lrc,
     detect_whisper_available,
     generate_whisper_lrc,
     romanize_lrc_lines,
@@ -139,6 +140,12 @@ class SaveLyricsBody(BaseModel):
 
 class RomanizeLyricsBody(BaseModel):
     lines: list[str] = []
+
+
+class AlignLyricsBody(BaseModel):
+    timed_lrc: str = ""
+    plain_lyrics: str = ""
+    mode: str = "smart"
 
 
 class PublishCloudBody(BaseModel):
@@ -648,6 +655,17 @@ def api_remove_bookmark(video_id: str) -> dict[str, Any]:
 @app.post("/api/lyrics/romanize")
 def api_romanize_lyrics(body: RomanizeLyricsBody) -> dict[str, Any]:
     return romanize_lrc_lines(body.lines[:500])
+
+
+@app.post("/api/lyrics/align")
+def api_align_lyrics(body: AlignLyricsBody) -> dict[str, Any]:
+    if len(body.timed_lrc) > 150_000 or len(body.plain_lyrics) > 150_000:
+        raise HTTPException(status_code=413, detail="Lyrics payload exceeds 150 KB limit.")
+    mode = "index" if body.mode == "index" else "smart"
+    try:
+        return align_plain_lyrics_to_lrc(body.timed_lrc, body.plain_lyrics, mode=mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/lyrics/search")
