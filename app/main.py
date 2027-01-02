@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hmac
 import ipaddress
+import os
 import re
 import shutil
+import uuid as _uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -83,11 +86,22 @@ from app.rvc_service import (
 
 app = FastAPI(title="PROJECT RUKA", version="1.1.0")
 
+_DEFAULT_ALLOWED_ORIGINS = [
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://127.0.0.1",
+    "http://localhost",
+]
+_EXTRA_ALLOWED_ORIGINS = [
+    o.strip().rstrip("/")
+    for o in os.environ.get("ALLOWED_ORIGINS", "").split(",")
+    if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=list(dict.fromkeys(_DEFAULT_ALLOWED_ORIGINS + _EXTRA_ALLOWED_ORIGINS)),
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Ruka-Pin", "ngrok-skip-browser-warning"],
 )
 
 
@@ -164,18 +178,20 @@ def _content_disposition_attachment(name: str, ext: str) -> dict[str, str]:
     }
 
 
-def _is_local_request(request: Request) -> bool:
-    if IS_VERCEL:
-        return False
-    host = request.client.host if request.client else ""
-    return _is_local_host(host)
-
-
 def _is_proxied_request(request: Request) -> bool:
     return bool(
         request.headers.get("cf-connecting-ip")
         or request.headers.get("x-forwarded-for")
+        or request.headers.get("forwarded")
+        or request.headers.get("x-real-ip")
     )
+
+
+def _is_local_request(request: Request) -> bool:
+    if IS_VERCEL or _is_proxied_request(request):
+        return False
+    host = request.client.host if request.client else ""
+    return _is_local_host(host)
 
 
 @app.get("/api/health")
@@ -545,6 +561,10 @@ def api_import_rvc_url(body: RvcImportUrlBody) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+MAX_RVC_UPLOAD_MB = 500
+MAX_RVC_UPLOAD_BYTES = MAX_RVC_UPLOAD_MB * 1024 * 1024
+
+
 @app.post("/api/rvc/models/upload")
 async def api_upload_rvc_model(
     file: UploadFile = File(...),
@@ -555,7 +575,17 @@ async def api_upload_rvc_model(
             status_code=501,
             detail="Upload model RVC hanya tersedia di backend GPU (Google Colab / PC lokal).",
         )
-    content = await file.read()
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await file.read(1024 * 1024):
+        total += len(chunk)
+        if total > MAX_RVC_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File model RVC melebihi batas {MAX_RVC_UPLOAD_MB} MB.",
+            )
+        chunks.append(chunk)
+    content = b"".join(chunks)
     try:
         model = import_rvc_model_from_upload(name, file.filename or "model.zip", content)
         return {"model": model, "models": list_rvc_models()}
@@ -720,7 +750,7 @@ def _check_cloud_pin(request: Request) -> None:
     if _is_local_request(request):
         return
     provided = (request.headers.get("x-ruka-pin") or "").strip()
-    if provided != expected:
+    if not hmac.compare_digest(provided, expected):
         raise HTTPException(status_code=401, detail="Cloud Library PIN required.")
 
 
@@ -739,16 +769,20 @@ def _authorize_cloud_write(request: Request, action: str) -> None:
             status_code=403,
             detail=f"{action} cannot run on Vercel directly. Open http://127.0.0.1:8000 on your laptop or connect your local GPU via 🔌 Backend.",
         )
-    if _is_local_request(request) and not _is_proxied_request(request):
+    if _is_local_request(request):
         return
     expected = get_cloud_access_pin()
-    if expected:
-        provided = (request.headers.get("x-ruka-pin") or "").strip()
-        if provided != expected:
-            raise HTTPException(
-                status_code=401,
-                detail=f"Cloud Library PIN required for remote {action.lower()}.",
-            )
+    if not expected:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Remote {action.lower()} requires CLOUD_ACCESS_PIN to be configured on the backend.",
+        )
+    provided = (request.headers.get("x-ruka-pin") or "").strip()
+    if not hmac.compare_digest(provided, expected):
+        raise HTTPException(
+            status_code=401,
+            detail=f"Cloud Library PIN required for remote {action.lower()}.",
+        )
 
 
 @app.post("/api/jobs/{job_id}/publish")
@@ -901,10 +935,6 @@ async def api_render_video(
                     f"videos: {', '.join(sorted(ALLOWED_BG_VIDEO_EXTENSIONS))}"
                 ),
             )
-        bg_tmp = VIDEOS_DIR / f"_tmp_{Path(bg_file.filename).name}"
-        # Use unique temp name to avoid collisions
-        import uuid as _uuid
-
         bg_tmp = VIDEOS_DIR / f"_bg_{_uuid.uuid4().hex[:10]}{ext}"
         total = 0
         try:

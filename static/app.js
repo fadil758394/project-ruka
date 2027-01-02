@@ -83,6 +83,17 @@
       .replace(/"/g, "&quot;");
   }
 
+  function safeUrl(raw) {
+    const val = String(raw || "").trim();
+    if (!val) return "#";
+    try {
+      const u = new URL(val, window.location.origin);
+      return u.protocol === "https:" || u.protocol === "http:" ? u.href : "#";
+    } catch (_) {
+      return "#";
+    }
+  }
+
   // ---------- Tabs ----------
   function switchTab(name) {
     if (name !== "studio" && typeof vocalGuide !== "undefined" && vocalGuide) {
@@ -2071,7 +2082,7 @@
       .map(
         (t, idx) => `
           <div class="track-item">
-            <img class="track-thumb" src="${escapeHtml(t.thumbnail || "")}" alt="" loading="lazy" />
+            <img class="track-thumb" src="${escapeHtml(safeUrl(t.thumbnail || ""))}" alt="" loading="lazy" />
             <div class="track-meta">
               <div class="track-title" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</div>
               <div class="track-sub">
@@ -2080,7 +2091,7 @@
             </div>
             <div class="track-actions">
               <button class="btn btn-primary btn-sm" data-preview="${idx}">▶</button>
-              <a class="btn btn-secondary btn-sm" href="${escapeHtml(t.yt_music_url)}" target="_blank" rel="noopener" title="Open in YouTube Music">YT Music</a>
+              <a class="btn btn-secondary btn-sm" href="${escapeHtml(safeUrl(t.yt_music_url))}" target="_blank" rel="noopener" title="Open in YouTube Music">YT Music</a>
               ${
                 canDownloadYoutube
                   ? `<button class="btn btn-primary btn-sm" type="button" data-send-ai="${idx}" title="Unduh dari YouTube lalu langsung pisahkan vokal dengan AI">✨ AI</button>
@@ -2146,7 +2157,7 @@
   function previewTrack(track) {
     $("ytPlayerWrap").innerHTML = `
       <iframe
-        src="${escapeHtml(track.embed_url)}"
+        src="${escapeHtml(safeUrl(track.embed_url))}"
         allow="autoplay; encrypted-media; picture-in-picture"
         allowfullscreen
         title="${escapeHtml(track.title)}"
@@ -2169,7 +2180,7 @@
                <a class="btn btn-ghost btn-sm" href="${escapeHtml(apiUrl(`/api/youtube/download/${encodeURIComponent(track.video_id)}`))}" title="Download authorized YouTube audio as MP3" data-download-mp3>MP3 ↓</a>`
             : ""
         }
-        <a href="${escapeHtml(track.yt_music_url)}" target="_blank" rel="noopener">Open in YouTube Music ↗</a>
+        <a href="${escapeHtml(safeUrl(track.yt_music_url))}" target="_blank" rel="noopener">Open in YouTube Music ↗</a>
       </div>
     `;
     const btnAi = $("btnPreviewSendAi");
@@ -2539,7 +2550,7 @@
             </div>
             <div class="job-actions">
               <button class="btn btn-ghost btn-sm" data-queue-cloud="${escapeHtml(t.id)}" title="Tambahkan ke antrean Karaoke">+ Queue</button>
-              <a class="btn btn-secondary btn-sm" href="${escapeHtml(t.instrumental_url || "#")}" target="_blank" rel="noopener" download>↓ MP3</a>
+              <a class="btn btn-secondary btn-sm" href="${escapeHtml(safeUrl(t.instrumental_url || ""))}" target="_blank" rel="noopener" download>↓ MP3</a>
               <button class="btn btn-primary btn-sm" data-play-cloud="${escapeHtml(t.id)}">Play</button>
               ${canDelete ? `<button class="btn btn-ghost btn-sm" data-del-cloud="${escapeHtml(t.id)}">Unpublish</button>` : ""}
             </div>

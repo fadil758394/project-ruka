@@ -291,14 +291,23 @@ def get_video_job(video_id: str, public: bool = False) -> dict[str, Any] | None:
         return _public_video_record(job) if public else dict(job)
 
 
+_ALLOWED_FONT_NAMES = {f["id"] for f in DEFAULT_FONTS}
+
+
+def _sanitize_font_name(font_name: str | None) -> str:
+    candidate = (font_name or "").strip()
+    return candidate if candidate in _ALLOWED_FONT_NAMES else "Meiryo"
+
+
 def delete_video_job(video_id: str) -> bool:
     with _VIDEO_LOCK:
         job = _VIDEO_JOBS.pop(video_id, None)
     if not job:
         return False
     _save_video_index()
-    vdir = VIDEOS_DIR / video_id
-    if vdir.exists():
+    videos_root = VIDEOS_DIR.resolve()
+    vdir = (VIDEOS_DIR / video_id).resolve()
+    if vdir.is_relative_to(videos_root) and vdir != videos_root and vdir.exists():
         shutil.rmtree(vdir, ignore_errors=True)
     return True
 
@@ -1067,6 +1076,7 @@ def build_ass_subtitles(
     lyric_scale: float = 1.0,
 ) -> str:
     is_portrait = height > width
+    font_name = _sanitize_font_name(font_name)
     base_scale = (width / 1080.0) if is_portrait else (height / 1080.0)
     user_scale = max(0.7, min(1.5, float(lyric_scale or 1.0)))
     lscale = base_scale * user_scale
@@ -1605,7 +1615,7 @@ def start_video_job(
         "audio_mode": audio_mode,
         "guide_vocal_pct": float(guide_vocal_pct),
         "key_shift": key_shift,
-        "font_name": font_name or "Meiryo",
+        "font_name": _sanitize_font_name(font_name),
         "karaoke_style": karaoke_style,
         "visualizer": visualizer,
         "lyric_scale": max(0.7, min(1.5, float(lyric_scale or 1.0))),

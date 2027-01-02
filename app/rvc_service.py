@@ -4,15 +4,18 @@ from .ai_profile import adaptive, profile
 
 import importlib.util
 import io
+import ipaddress
 import json
 import re
 import shutil
+import socket
 import tempfile
 import threading
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 import httpx
 import numpy as np
@@ -162,6 +165,46 @@ def _extract_model_archive(
     raise RuntimeError("Model gagal dimuat setelah diekstrak.")
 
 
+_MAX_RVC_DOWNLOAD_BYTES = 500 * 1024 * 1024
+_MAX_REDIRECTS = 5
+
+
+def _validate_public_url(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("URL harus diawali http:// atau https:// dengan host yang valid.")
+    if parsed.username or parsed.password:
+        raise ValueError("URL tidak boleh mengandung kredensial.")
+    host = parsed.hostname.strip().lower()
+    if host in {"localhost"} or host.endswith(".local"):
+        raise ValueError("URL lokal/privat tidak diizinkan.")
+    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f"Host tidak dapat dijangkau: {host}") from exc
+    if not infos:
+        raise ValueError(f"Host tidak dapat di-resolve: {host}")
+    for info in infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+                ip = ip.ipv4_mapped
+        except ValueError as exc:
+            raise ValueError("Alamat IP host tidak valid.") from exc
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            raise ValueError("URL menuju jaringan lokal/privat/metadata tidak diizinkan.")
+    return url
+
+
 def _normalize_download_url(raw_url: str) -> str:
     url = (raw_url or "").strip()
     if not url or not re.match(r"^https?://", url, re.IGNORECASE):
@@ -173,17 +216,41 @@ def _normalize_download_url(raw_url: str) -> str:
     m = _GDRIVE_FILE_RE.search(url)
     if m:
         url = f"https://drive.google.com/uc?export=download&id={m.group(1)}"
-    return url
+    return _validate_public_url(url)
 
 
 def import_rvc_model_from_url(name: str, url: str) -> dict[str, Any]:
     download_url = _normalize_download_url(url)
+    content = b""
+    content_disp = ""
     try:
-        with httpx.Client(follow_redirects=True, timeout=180.0) as client:
-            resp = client.get(download_url)
-            resp.raise_for_status()
-            content = resp.content
-            content_disp = resp.headers.get("content-disposition", "")
+        with httpx.Client(follow_redirects=False, timeout=180.0) as client:
+            current_url = download_url
+            for _ in range(_MAX_REDIRECTS + 1):
+                _validate_public_url(current_url)
+                with client.stream("GET", current_url) as resp:
+                    if resp.is_redirect and resp.headers.get("location"):
+                        current_url = urljoin(current_url, resp.headers["location"])
+                        continue
+                    resp.raise_for_status()
+                    content_disp = resp.headers.get("content-disposition", "")
+                    declared_len = resp.headers.get("content-length")
+                    if declared_len and declared_len.isdigit() and int(declared_len) > _MAX_RVC_DOWNLOAD_BYTES:
+                        raise ValueError("Ukuran file model RVC melebihi batas 500 MB.")
+                    chunks: list[bytes] = []
+                    total = 0
+                    for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
+                        total += len(chunk)
+                        if total > _MAX_RVC_DOWNLOAD_BYTES:
+                            raise ValueError("Ukuran file model RVC melebihi batas 500 MB.")
+                        chunks.append(chunk)
+                    content = b"".join(chunks)
+                    download_url = current_url
+                    break
+            else:
+                raise ValueError("Terlalu banyak redirect saat mengunduh model RVC.")
+    except ValueError:
+        raise
     except Exception as exc:
         raise RuntimeError(f"Gagal mengunduh model RVC dari URL: {exc}") from exc
 
