@@ -769,15 +769,8 @@ def _build_karaoke_tags(text: str, active_dur_sec: float) -> str:
 
 
 def _natural_sweep_duration(text: str, cue_dur: float) -> float:
-    """Avoid crawling a karaoke wipe slowly across long instrumental breaks."""
-    clean = (text or "").strip()
-    if not clean:
-        return max(0.5, cue_dur)
-    if has_japanese(clean):
-        est = max(2.2, len(clean.replace(" ", "")) * 0.25)
-    else:
-        est = max(2.4, len(clean.split()) * 0.46)
-    return max(0.6, min(cue_dur, est))
+    """Match Local AI Studio's JOYSOUND sweep timing: span the full lyric line (capped at 10s)."""
+    return max(0.4, min(float(cue_dur), 10.0))
 
 
 _NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")

@@ -119,6 +119,19 @@ def test_unicode_content_disposition_header():
     assert "%E3%82%AB%E3%83%95%E3%83%8D.mp4" in val
 
 
+def test_karaoke_sweep_matches_local_ai_studio_duration():
+    import re
+
+    line = "少しだけ 少しだけ泣いてた"
+    dur = video_mod._natural_sweep_duration(line, 6.43)
+    assert abs(dur - 6.43) < 0.01, dur
+    tagged = video_mod._build_karaoke_tags(line, dur)
+    total_cs = sum(int(m) for m in re.findall(r"\\kf(\d+)", tagged))
+    assert total_cs == 643, total_cs
+    # Long instrumental gap caps cleanly at 10.0s (same as vocal-guide.js)
+    assert video_mod._natural_sweep_duration(line, 12.0) == 10.0
+
+
 def test_build_youtube_metadata():
     meta = video_mod.build_youtube_metadata(
         title="Idol",

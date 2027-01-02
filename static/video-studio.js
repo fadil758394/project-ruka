@@ -744,11 +744,9 @@
       g.fillText(cue.text, cx, yCenter, maxW);
 
       if ($("videoKaraokeStyle").value === "sweep") {
-        const durCue = Math.max(0.4, cue.end - cue.start);
-        const est = JP_RE.test(cue.text)
-          ? Math.max(2.2, cue.text.length * 0.25)
-          : Math.max(2.4, cue.text.split(/\s+/).length * 0.46);
-        const frac = t === 0 && audioEl.paused ? 0.45 : Math.max(0, Math.min(1, (t - cue.start) / Math.min(durCue, est)));
+        // Match Local AI Studio's JOYSOUND sweep timing: span the full line duration (capped at 10s)
+        const durCue = Math.max(0.4, Math.min(cue.end - cue.start, 10.0));
+        const frac = t === 0 && audioEl.paused ? 0.45 : Math.max(0, Math.min(1, (t - cue.start) / durCue));
         const textW = Math.min(maxW, g.measureText(cue.text).width);
         g.save();
         g.beginPath();
