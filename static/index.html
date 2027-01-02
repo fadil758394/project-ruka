@@ -48,6 +48,10 @@
         <span class="tab-dot red"></span>
         YouTube Music Hub
       </button>
+      <button class="tab-btn" data-tab="video" role="tab" aria-selected="false">
+        <span class="tab-dot green"></span>
+        Lyrics Video
+      </button>
     </nav>
 
     <!-- Remote AI Backend URL Bar (for Vercel + Cloudflare Tunnel / Google Colab Cloud GPU) -->
@@ -673,11 +677,325 @@
         </div>
       </div>
     </section>
+
+    <!-- ============ TAB 4: YOUTUBE LYRICS VIDEO STUDIO ============ -->
+    <section class="tab-panel" id="panel-video">
+      <div class="video-topbar card">
+        <div class="video-topbar-left">
+          <div>
+            <h2>YouTube Lyrics Video Studio</h2>
+            <p class="card-sub">Export YouTube-ready 1080p MP4 karaoke &amp; lyric videos with pitch guide, Kanji + Romaji + Translation, SRT captions, thumbnail &amp; metadata.</p>
+          </div>
+        </div>
+        <div class="video-topbar-right">
+          <div class="preset-grid" style="margin-bottom:0">
+            <button class="chip active" id="btnVideoPresetKaraoke" type="button">🎤 Karaoke Channel</button>
+            <button class="chip" id="btnVideoPresetLyric" type="button">🎵 Classic Lyric Video</button>
+          </div>
+          <span class="pill pill-muted" id="videoEncoderPill">Encoder: Checking…</span>
+        </div>
+      </div>
+
+      <div id="videoDisabledNotice" class="callout hidden">
+        <strong>Video rendering requires the local backend.</strong>
+        Run <code>setup_and_run.bat</code> on your PC (or connect via <strong>🔌 Backend</strong>) to render YouTube MP4 videos with FFmpeg.
+      </div>
+
+      <div class="video-grid">
+        <!-- Left: Live Preview + Rendered Library -->
+        <div class="video-left-stack">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Live Frame Preview</h2>
+                <p class="card-sub" id="videoPreviewMeta">Pick a track on the right to preview synced lyrics, Romaji, translation &amp; pitch guide.</p>
+              </div>
+              <span class="badge" id="videoFormatBadge">16:9 · 1080p</span>
+            </div>
+
+            <div class="video-canvas-stage" id="videoCanvasStage">
+              <canvas id="videoPreviewCanvas" width="960" height="540"></canvas>
+            </div>
+
+            <div class="video-preview-transport">
+              <button class="btn btn-icon" id="btnVideoPreviewPlay" type="button" title="Play / Pause preview" disabled>▶</button>
+              <input type="range" id="videoPreviewSeek" min="0" max="100" step="0.1" value="0" disabled />
+              <span class="mono timecode" id="videoPreviewTime">0:00 / 0:00</span>
+            </div>
+            <audio id="videoPreviewAudio" preload="metadata" hidden></audio>
+          </div>
+
+          <!-- Rendered Videos Library -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Rendered YouTube Videos</h2>
+                <p class="card-sub">Saved locally in <code>storage/videos</code> with MP4, SRT captions, ASS subtitles, thumbnail &amp; YouTube metadata.</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" id="btnRefreshVideos" type="button">↻ Refresh</button>
+            </div>
+
+            <div id="videoPlayerModal" class="video-inline-player hidden">
+              <div class="video-inline-player-head">
+                <strong id="videoPlayerTitle">Preview</strong>
+                <button class="btn btn-ghost btn-sm" id="btnCloseVideoPlayer" type="button">✕ Close</button>
+              </div>
+              <video id="videoRenderedPlayer" controls playsinline></video>
+            </div>
+
+            <div id="videoMetaDrawer" class="settings-box hidden">
+              <div class="card-head" style="margin-bottom:8px">
+                <strong>YouTube Upload Metadata</strong>
+                <button class="btn btn-ghost btn-sm" id="btnCloseVideoMeta" type="button">✕ Close</button>
+              </div>
+              <div class="meta-copy-block">
+                <label>Title <button class="btn btn-ghost btn-sm" id="btnCopyMetaTitle" type="button">Copy</button></label>
+                <input type="text" id="metaTitleOut" readonly />
+              </div>
+              <div class="meta-copy-block">
+                <label>Description <button class="btn btn-ghost btn-sm" id="btnCopyMetaDesc" type="button">Copy</button></label>
+                <textarea id="metaDescOut" rows="6" readonly></textarea>
+              </div>
+              <div class="meta-copy-block">
+                <label>Tags <button class="btn btn-ghost btn-sm" id="btnCopyMetaTags" type="button">Copy</button></label>
+                <input type="text" id="metaTagsOut" readonly />
+              </div>
+            </div>
+
+            <div id="renderedVideosList" class="jobs-list">
+              <p class="muted small">No rendered videos yet.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Settings & Render Controls -->
+        <div class="card video-controls-card">
+          <div class="card-head">
+            <h2>Video Settings</h2>
+            <button class="btn btn-ghost btn-sm" id="btnVideoRefreshSources" type="button">↻ Sync Library</button>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="videoSourceJob">1. Source Track (from Processed Library)</label>
+              <select id="videoSourceJob">
+                <option value="">— Select a completed track —</option>
+              </select>
+            </div>
+
+            <div class="dual-row">
+              <div class="field">
+                <label for="videoTitleInput">Song Title</label>
+                <input type="text" id="videoTitleInput" placeholder="e.g. Idol" />
+              </div>
+              <div class="field">
+                <label for="videoArtistInput">Artist</label>
+                <input type="text" id="videoArtistInput" placeholder="e.g. YOASOBI" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="videoChannelInput">Channel Watermark (optional, top-right)</label>
+              <input type="text" id="videoChannelInput" placeholder="e.g. @MyKaraokeChannel" />
+            </div>
+
+            <div class="dual-row">
+              <div class="field">
+                <label for="videoAudioMode">Audio Track</label>
+                <select id="videoAudioMode">
+                  <option value="instrumental">Instrumental (Karaoke)</option>
+                  <option value="guide_mix">Instrumental + Quiet Vocal</option>
+                  <option value="original">Original (Full Song)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="videoKeyShift">Key Shift (Semitones)</label>
+                <select id="videoKeyShift">
+                  <option value="-6">-6</option>
+                  <option value="-5">-5</option>
+                  <option value="-4">-4</option>
+                  <option value="-3">-3</option>
+                  <option value="-2">-2</option>
+                  <option value="-1">-1</option>
+                  <option value="0" selected>0 (Original Key)</option>
+                  <option value="1">+1</option>
+                  <option value="2">+2</option>
+                  <option value="3">+3</option>
+                  <option value="4">+4</option>
+                  <option value="5">+5</option>
+                  <option value="6">+6</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="slider-row hidden" id="videoGuideVocalRow">
+              <div class="slider-label">
+                <span>Quiet Guide Vocal Level</span>
+                <span class="mono" id="videoGuideVocalVal">15%</span>
+              </div>
+              <input type="range" id="videoGuideVocalPct" min="5" max="45" value="15" />
+            </div>
+
+            <div class="dual-row">
+              <div class="field">
+                <label for="videoFormatSelect">Output Format</label>
+                <select id="videoFormatSelect">
+                  <option value="youtube_1080p">YouTube 1080p (16:9)</option>
+                  <option value="youtube_720p">YouTube 720p Fast (16:9)</option>
+                  <option value="shorts_1080x1920">Shorts / Reels 1080×1920 (9:16)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="videoFpsSelect">Frame Rate</label>
+                <select id="videoFpsSelect">
+                  <option value="30" selected>30 FPS (Recommended)</option>
+                  <option value="60">60 FPS (Ultra Smooth)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Visual Theme</label>
+              <div class="theme-swatches" id="videoThemeSwatches"></div>
+            </div>
+
+            <div class="dual-row">
+              <div class="field">
+                <label for="videoFontSelect">Font (JP + EN)</label>
+                <select id="videoFontSelect">
+                  <option value="Meiryo" selected>Meiryo (Clean JP + EN)</option>
+                  <option value="Yu Gothic">Yu Gothic</option>
+                  <option value="Noto Sans JP">Noto Sans JP</option>
+                  <option value="Segoe UI">Segoe UI</option>
+                  <option value="Arial">Arial</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="videoVisualizerSelect">Audio Visualizer</label>
+                <select id="videoVisualizerSelect">
+                  <option value="wave" selected>Waveform Line</option>
+                  <option value="bars">Frequency Bars</option>
+                  <option value="spectrum">Scroll Spectrum</option>
+                  <option value="none">Off (Clean)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="videoKaraokeStyle">Lyric Animation</label>
+              <select id="videoKaraokeStyle">
+                <option value="sweep" selected>Karaoke Sweep Fill (\kf)</option>
+                <option value="highlight">Clean Line Highlight Fade</option>
+              </select>
+            </div>
+
+            <!-- Custom Background Image / Video -->
+            <div class="field">
+              <label>Custom Background (optional image or looping video)</label>
+              <div class="input-row">
+                <label class="btn btn-secondary btn-sm file-btn" style="flex:1">
+                  <span id="videoBgLabel">Upload Image / MP4 Loop</span>
+                  <input type="file" id="videoBgInput" accept="image/*,video/mp4,video/webm,video/quicktime,.mkv" hidden />
+                </label>
+                <button class="btn btn-ghost btn-sm hidden" id="btnClearVideoBg" type="button">Clear</button>
+              </div>
+            </div>
+
+            <div class="dual-row hidden" id="videoBgAdjustRow">
+              <div class="slider-row">
+                <div class="slider-label">
+                  <span>Background Blur</span>
+                  <span class="mono" id="videoBgBlurVal">14</span>
+                </div>
+                <input type="range" id="videoBgBlur" min="0" max="45" value="14" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-label">
+                  <span>Darken / Dim</span>
+                  <span class="mono" id="videoBgDimVal">30%</span>
+                </div>
+                <input type="range" id="videoBgDim" min="0" max="70" value="30" />
+              </div>
+            </div>
+
+            <!-- Feature Toggles -->
+            <div class="video-toggles">
+              <label class="inline-control checkbox-control">
+                <input type="checkbox" id="chkVideoPitchGuide" checked />
+                <span>Vocal Pitch Guide</span>
+              </label>
+              <label class="inline-control checkbox-control">
+                <input type="checkbox" id="chkVideoRomaji" checked />
+                <span>Auto Romaji</span>
+              </label>
+              <label class="inline-control checkbox-control">
+                <input type="checkbox" id="chkVideoPrevNext" checked />
+                <span>Prev / Next Lines</span>
+              </label>
+              <label class="inline-control checkbox-control">
+                <input type="checkbox" id="chkVideoTitleCard" checked />
+                <span>Intro Title Card</span>
+              </label>
+              <label class="inline-control checkbox-control">
+                <input type="checkbox" id="chkVideoCountdown" checked />
+                <span>Countdown Dots</span>
+              </label>
+            </div>
+
+            <!-- Synced Lyrics & Translation Editors -->
+            <div class="field">
+              <div class="slider-label">
+                <label for="videoLrcInput">Synced Lyrics (.LRC)</label>
+                <label class="btn-link file-btn small">
+                  Import .LRC
+                  <input type="file" id="videoLrcFileInput" accept=".lrc,.txt" hidden />
+                </label>
+              </div>
+              <textarea id="videoLrcInput" rows="6" class="mono-area" placeholder="[00:05.00] 歌詞をここに入力..."></textarea>
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label">
+                <span>Lyrics Timing Offset</span>
+                <span class="mono" id="videoOffsetVal">0.00s</span>
+              </div>
+              <input type="range" id="videoLrcOffset" min="-10" max="10" step="0.1" value="0" />
+            </div>
+
+            <div class="field">
+              <div class="slider-label">
+                <label for="videoTransInput">Optional Translation (EN / ID — timed .LRC or 1 line per lyric)</label>
+                <label class="btn-link file-btn small">
+                  Import File
+                  <input type="file" id="videoTransFileInput" accept=".lrc,.txt" hidden />
+                </label>
+              </div>
+              <textarea id="videoTransInput" rows="4" class="mono-area" placeholder="Optional English/Indonesian translation lines..."></textarea>
+            </div>
+          </div>
+
+          <button class="btn btn-primary btn-block" id="btnRenderVideo" type="button" disabled>
+            🎬 Render YouTube MP4
+          </button>
+
+          <div class="progress-wrap hidden" id="videoRenderProgressWrap">
+            <div class="progress-meta">
+              <span id="videoRenderProgressText">Rendering…</span>
+              <span class="mono" id="videoRenderProgressPct">0%</span>
+            </div>
+            <div class="progress-bar">
+              <div class="progress-fill" id="videoRenderProgressFill" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <script src="/static/live-reducer.js"></script>
   <script src="/static/vocal-guide.js"></script>
   <script src="/static/invite.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/video-studio.js"></script>
 </body>
 </html>

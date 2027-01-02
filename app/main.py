@@ -18,12 +18,33 @@ from .cloud_service import (
     list_cloud_tracks,
     publish_job_to_cloud,
 )
-from .config import ALLOWED_EXTENSIONS, IS_VERCEL, JOBS_DIR, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, STATIC_DIR
+from .config import (
+    ALLOWED_BG_IMAGE_EXTENSIONS,
+    ALLOWED_BG_VIDEO_EXTENSIONS,
+    ALLOWED_EXTENSIONS,
+    IS_VERCEL,
+    JOBS_DIR,
+    MAX_BG_UPLOAD_BYTES,
+    MAX_BG_UPLOAD_MB,
+    MAX_UPLOAD_BYTES,
+    MAX_UPLOAD_MB,
+    STATIC_DIR,
+    VIDEOS_DIR,
+)
 from .lyrics_service import (
     detect_whisper_available,
     generate_whisper_lrc,
     romanize_lrc_lines,
     search_lrclib,
+)
+from .video_service import (
+    delete_video_job,
+    detect_video_capabilities,
+    extract_pitch_bars_for_job,
+    get_job_preview_data,
+    get_video_job,
+    list_video_jobs,
+    start_video_job,
 )
 from .separator import (
     create_playlist,
@@ -149,11 +170,13 @@ def health(request: Request) -> dict[str, Any]:
         "status": "ok",
         "ai": {**detect_ai_capabilities(), "whisper_available": detect_whisper_available()},
         "rvc": detect_rvc_capabilities(),
+        "video": detect_video_capabilities(),
         "youtube": get_youtube_status(),
         "cloud": get_cloud_status(),
         "deployment": {
             "is_vercel": IS_VERCEL,
             "studio_upload_enabled": not IS_VERCEL,
+            "video_render_enabled": not IS_VERCEL,
             "can_edit_api_key": _is_local_request(request),
             "can_publish_cloud": not IS_VERCEL,
             "max_upload_mb": MAX_UPLOAD_MB,
@@ -761,6 +784,211 @@ def api_delete_cloud_track(track_id: str, request: Request) -> dict[str, Any]:
         return {"deleted": True, "id": track_id}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Cloud delete failed: {exc}") from exc
+
+
+# ---------- YouTube Lyrics Video Studio API ----------
+
+
+@app.get("/api/video/capabilities")
+def api_video_capabilities() -> dict[str, Any]:
+    return {
+        **detect_video_capabilities(),
+        "enabled": not IS_VERCEL,
+        "max_bg_upload_mb": MAX_BG_UPLOAD_MB,
+    }
+
+
+@app.get("/api/video/jobs")
+def api_list_video_jobs() -> dict[str, Any]:
+    return {"videos": list_video_jobs(public=True)}
+
+
+@app.get("/api/video/jobs/{video_id}")
+def api_get_video_job(video_id: str) -> dict[str, Any]:
+    rec = get_video_job(video_id, public=True)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Video job not found")
+    return rec
+
+
+@app.delete("/api/video/jobs/{video_id}")
+def api_delete_video_job(video_id: str) -> dict[str, Any]:
+    if not delete_video_job(video_id):
+        raise HTTPException(status_code=404, detail="Video job not found")
+    return {"deleted": True, "id": video_id}
+
+
+@app.get("/api/video/source/{job_id}")
+def api_video_source_info(job_id: str) -> dict[str, Any]:
+    if IS_VERCEL:
+        raise HTTPException(status_code=501, detail="Video studio requires the local server.")
+    try:
+        return get_job_preview_data(job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/jobs/{job_id}/pitch-guide")
+def api_job_pitch_guide(job_id: str) -> dict[str, Any]:
+    if IS_VERCEL:
+        raise HTTPException(status_code=501, detail="Pitch guide extraction requires the local server.")
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    jobs_root = JOBS_DIR.resolve()
+    job_dir = (JOBS_DIR / job_id).resolve()
+    if not job_dir.is_relative_to(jobs_root) or not job_dir.exists():
+        raise HTTPException(status_code=404, detail="Job directory missing")
+    bars = extract_pitch_bars_for_job(job_dir)
+    return {"job_id": job_id, "bars": bars}
+
+
+@app.post("/api/video/render")
+async def api_render_video(
+    job_id: str = Form(...),
+    title: str = Form(""),
+    artist: str = Form(""),
+    channel_name: str = Form(""),
+    lrc_text: str = Form(""),
+    translation_text: str = Form(""),
+    lrc_offset: float = Form(0.0),
+    audio_mode: str = Form("instrumental"),
+    guide_vocal_pct: float = Form(15.0),
+    key_shift: int = Form(0),
+    format_id: str = Form("youtube_1080p"),
+    fps: int = Form(30),
+    theme_id: str = Form("midnight_neon"),
+    font_name: str = Form("Meiryo"),
+    karaoke_style: str = Form("sweep"),
+    visualizer: str = Form("wave"),
+    show_romaji: bool = Form(True),
+    show_prev_next: bool = Form(True),
+    show_title_card: bool = Form(True),
+    show_countdown: bool = Form(True),
+    show_pitch_guide: bool = Form(True),
+    bg_blur: int = Form(0),
+    bg_dim: float = Form(0.25),
+    bg_file: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=501,
+            detail="Lyrics video rendering requires the local FFmpeg backend (run setup_and_run.bat).",
+        )
+
+    bg_tmp: Path | None = None
+    bg_is_video = False
+    if bg_file is not None and bg_file.filename:
+        ext = Path(bg_file.filename).suffix.lower()
+        if ext in ALLOWED_BG_IMAGE_EXTENSIONS:
+            bg_is_video = False
+        elif ext in ALLOWED_BG_VIDEO_EXTENSIONS:
+            bg_is_video = True
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unsupported background format '{ext}'. "
+                    f"Allowed images: {', '.join(sorted(ALLOWED_BG_IMAGE_EXTENSIONS))}; "
+                    f"videos: {', '.join(sorted(ALLOWED_BG_VIDEO_EXTENSIONS))}"
+                ),
+            )
+        bg_tmp = VIDEOS_DIR / f"_tmp_{Path(bg_file.filename).name}"
+        # Use unique temp name to avoid collisions
+        import uuid as _uuid
+
+        bg_tmp = VIDEOS_DIR / f"_bg_{_uuid.uuid4().hex[:10]}{ext}"
+        total = 0
+        try:
+            with bg_tmp.open("wb") as out:
+                while chunk := await bg_file.read(1024 * 1024):
+                    total += len(chunk)
+                    if total > MAX_BG_UPLOAD_BYTES:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"Background file exceeds {MAX_BG_UPLOAD_MB} MB limit.",
+                        )
+                    out.write(chunk)
+        except HTTPException:
+            bg_tmp.unlink(missing_ok=True)
+            raise
+        if total == 0:
+            bg_tmp.unlink(missing_ok=True)
+            bg_tmp = None
+
+    try:
+        return start_video_job(
+            job_id=job_id,
+            title=title,
+            artist=artist,
+            channel_name=channel_name,
+            lrc_text=lrc_text,
+            translation_text=translation_text,
+            lrc_offset=max(-3600.0, min(3600.0, float(lrc_offset))),
+            audio_mode=audio_mode,
+            guide_vocal_pct=max(0.0, min(100.0, float(guide_vocal_pct))),
+            key_shift=max(-6, min(6, int(key_shift))),
+            format_id=format_id,
+            fps=fps,
+            theme_id=theme_id,
+            font_name=font_name,
+            karaoke_style=karaoke_style,
+            visualizer=visualizer,
+            show_romaji=show_romaji,
+            show_prev_next=show_prev_next,
+            show_title_card=show_title_card,
+            show_countdown=show_countdown,
+            show_pitch_guide=show_pitch_guide,
+            bg_upload_path=bg_tmp,
+            bg_is_video=bg_is_video,
+            bg_blur=bg_blur,
+            bg_dim=bg_dim,
+        )
+    except ValueError as exc:
+        if bg_tmp and bg_tmp.exists():
+            bg_tmp.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        if bg_tmp and bg_tmp.exists():
+            bg_tmp.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/api/video/jobs/{video_id}/file/{kind}")
+def api_get_video_file(
+    video_id: str,
+    kind: str,
+    download: bool = Query(False),
+):
+    if kind not in {"mp4", "srt", "ass", "thumbnail", "metadata"}:
+        raise HTTPException(status_code=400, detail="kind must be mp4, srt, ass, thumbnail, or metadata")
+    rec = get_video_job(video_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Video job not found")
+    filename = (rec.get("files") or {}).get(kind)
+    if not filename:
+        raise HTTPException(status_code=404, detail=f"File '{kind}' not available")
+
+    videos_root = VIDEOS_DIR.resolve()
+    target = (VIDEOS_DIR / video_id / filename).resolve()
+    if not target.is_relative_to(videos_root) or not target.is_file():
+        raise HTTPException(status_code=404, detail="File missing on disk")
+
+    media_types = {
+        "mp4": "video/mp4",
+        "srt": "application/x-subrip; charset=utf-8",
+        "ass": "text/plain; charset=utf-8",
+        "thumbnail": "image/jpeg",
+        "metadata": "text/plain; charset=utf-8",
+    }
+    ext = {"thumbnail": "jpg", "metadata": "txt"}.get(kind, kind)
+    safe = rec.get("safe_name") or "lyrics_video"
+    headers = (
+        {"Content-Disposition": f'attachment; filename="{safe}.{ext}"'}
+        if download
+        else None
+    )
+    return FileResponse(target, media_type=media_types[kind], headers=headers)
 
 
 # ---------- Static Frontend ----------

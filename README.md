@@ -17,6 +17,18 @@ A hybrid **Vocal-to-Instrumental & Japanese Karaoke Studio** built with **FastAP
 
 3. **YouTube Music Hub** — Search songs, load playlist metadata from a URL/ID, save a queue of bookmarks, preview embeds, launch tracks in YouTube Music for live reduction, and download authorized tracks as MP3 when running locally. Uses an optional **YouTube Data API v3** key (`.env` or localhost Settings button) or falls back to `ytmusicapi` metadata search.
 
+4. **Lyrics Video Studio (`Lyrics Video` tab + CLI)** — Render YouTube-ready karaoke & lyric videos directly from any processed track:
+   - **Karaoke Channel** default preset (`instrumental` audio, DAM/JOYSOUND-style scrolling vocal pitch guide, karaoke `\kf` sweep, countdown dots) plus one-click **Classic Lyric Video** preset.
+   - **Japanese Kanji/Kana + Auto Romaji (`pykakasi`) + Optional Translation (EN/ID)** matched by timestamp or line order.
+   - **Visuals & Branding**: 5 gradient themes, custom image or looping MP4 background (with blur/dim/vignette), waveform/bars/spectrum visualizer, intro title card, and optional top-right channel watermark.
+   - **Formats & Key**: `1080p YouTube (16:9)`, `720p Fast (16:9)`, and `Shorts / Reels (1080×1920, 9:16)` at 30/60 FPS, plus key shift (`±6` semitones via FFmpeg `rubberband`) and optional quiet guide vocal mix.
+   - **YouTube Upload Bundle**: Outputs `video.mp4` (`h264_nvenc` GPU with automatic `libx264` fallback, `AAC 256k 48kHz`, `+faststart`), `captions.srt` (CC), `lyrics.ass`, `thumbnail.jpg`, and ready-to-copy `youtube_meta.txt` (Title, Description, Tags).
+   - **CLI usage**:
+     ```powershell
+     .venv\Scripts\python.exe tools\make_lyrics_video.py --job <job_id> --theme midnight_neon --channel @MyChannel
+     .venv\Scripts\python.exe tools\make_lyrics_video.py --job <job_id> --format shorts_1080x1920 --bg cover.jpg --out shorts.mp4
+     ```
+
 ## Quick Start (Windows)
 
 1. Double-click **`setup_and_run.bat`** — creates `.venv`, installs core dependencies, starts the server, and opens `http://127.0.0.1:8000`.
